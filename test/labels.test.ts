@@ -107,15 +107,15 @@ describe("formatAddress", () => {
   });
 });
 
-describe("formatHours", () => {
-  const point = (day: number, hour: number, minute = 0) => ({
-    date: "2026-03-01",
-    day,
-    hour,
-    minute,
-    truncated: false,
-  });
+const point = (day: number, hour: number, minute = 0) => ({
+  date: "2026-03-01",
+  day,
+  hour,
+  minute,
+  truncated: false,
+});
 
+describe("formatHours", () => {
   test("one line a day, Sunday first, in 12-hour time", () => {
     expect(
       formatHours([
