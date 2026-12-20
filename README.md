@@ -17,8 +17,8 @@ Whether a small community app can have all of these at once:
 ## How
 
 - Records live in their own data repo as [gitsheets](https://github.com/JarvusInnovations/gitsheets) sheets: one file per record, checked against a schema.
-- The app reads them through `gitsheets-api`, which is being specified in [JarvusInnovations/gitsheets#397](https://github.com/JarvusInnovations/gitsheets/pull/397). Writes come later.
-- A suggested change from the public becomes a pull request on the data repo. Moderating is reviewing pull requests.
+- The app reads and writes them through `gitsheets-api`, which is being specified in [JarvusInnovations/gitsheets#397](https://github.com/JarvusInnovations/gitsheets/pull/397).
+- A suggested change from the public becomes a reviewable change in the data repo: its own branch, which a maintainer accepts (a merge) or rejects. See [Suggesting and reviewing changes](#suggesting-and-reviewing-changes).
 
 ## Start
 
@@ -66,7 +66,7 @@ To switch to another data repository, change `PHLASK_DATA_UPSTREAM`, delete `.da
 
 ### Use other data
 
-Any gitsheets repository with a `resources` sheet and a `providers` sheet that follow the contracts works. Set `PHLASK_DATA_UPSTREAM` to its URL or path. Its `resources` sheet must implement the contract version that marks `latitude` and `longitude` for gitsheets (see [How it works](#how-it-works)), so the static export can make map points. For now its config also needs a `[gitsheet.geometry]` table that names `latitude` and `longitude`, so the dev server's API can return map points.
+Any gitsheets repository with a `resources` sheet and a `providers` sheet that follow the contracts works. Set `PHLASK_DATA_UPSTREAM` to its URL or path. Its `resources` sheet must implement the contract version that marks `latitude` and `longitude` for gitsheets (see [How it works](#how-it-works)), so the map has points. To take suggestions, its config also needs a `[gitsheet.submissions]` table (see [The data's policy](#the-datas-policy)).
 
 ### Sample data
 
@@ -77,6 +77,88 @@ To build a sample repository somewhere else, for example to try your own changes
 ```bash
 bun run data:sample -- ../my-phlask-data.git
 ```
+
+## Suggesting and reviewing changes
+
+Anyone using the map can suggest a new place or an edit to a place. Nothing they send shows on the map until a maintainer accepts it. There are no accounts. The full rules are in [specs/behaviors/suggestions.md](specs/behaviors/suggestions.md).
+
+### How suggestions work
+
+1. **Suggest.** "Suggest a place" on the map opens a form over the map. Tap the map where the place is (or drag the red pin, type the latitude and longitude, use the middle of the map, or use your location), pick the type, and fill in what you know. "Suggest an edit" in a place's details opens the same form filled in.
+2. **Check.** The form's fields, which ones are required, and the choices each one offers come from the resources contract ([`contracts/phlask.me/resources/v1.json`](contracts/phlask.me/resources/v1.json)), so the app checks a suggestion against the same rules before sending it. The data API checks again, against the contract and any rules the data repository adds, and its answer wins. Either way, each problem shows next to its field, in plain words.
+3. **Send.** The app sends the suggestion to the data API as a **submission**: one commit on a new branch of this checkout's data copy, named `gitsheets/submissions/<branch>/<id>`. The branch the map shows does not change. The visitor sees "Thanks. A maintainer will review your suggestion before it appears on the map." and the suggestion's number. Sending the same form twice makes one submission.
+4. **Review.** "Review suggestions" on the map opens `/review`: the open suggestions, newest first. Each one shows the record's fields before and after, the pin on a small map, and whether it can be accepted now (another accepted change may have touched the same fields since).
+5. **Accept or reject.** Accept makes a merge commit onto the data's branch; the map shows the change the next time it loads. Reject deletes the suggestion's branch.
+
+**A new place's record path.** The resources sheet keeps each place at `<type>/<id>` (`water/1176`), and its id alone must be unique. The data API makes the path from the record and cannot pick an id itself, so the browser does: a random 10-digit number, from 1,000,000,000 to 9,999,999,999, drawn once per form. The ids from the old database are in the thousands, so the two never meet. Using the next free number instead would give two suggestions waiting at the same time the same id, and a water source and a food site could then share one without any check noticing. The app also fills in what the contract requires and a visitor does not choose: the dates, `version` 1, `source` "added by hand", and `verification` not yet checked.
+
+**An edit** sends only the fields that changed (a JSON merge patch), plus the time it was changed. Its type cannot change, because the type is part of the record's path. Fields the form does not show, such as hours and providers, stay as they are. Two edits to the same place both change the "last changed" time, so once one is accepted the other shows a conflict and is rejected; suggest it again if it is still needed.
+
+**Nothing is pushed.** Submissions and accepted changes are commits in this checkout's data copy (`.data/phlask-data.git`). To publish accepted changes, push the branch yourself, for example `git --git-dir=.data/phlask-data.git push origin main`, which needs write access to the data repository.
+
+### Try it locally
+
+```bash
+bin/dev
+```
+
+1. Open <http://localhost:5173> and choose **Suggest a place**. Tap the map, pick a type, choose who can use it, give it a name, and choose **Send for review**.
+2. Open <http://localhost:5173/review>, choose your suggestion, and choose **Accept**. **See it on the map** opens it.
+
+If you ran the app on the sample data before this feature, your sample copy takes no suggestions, and the dev server says so when it starts. Delete `.data/sample-data.git` and `.data/phlask-data.git`, then start again: the sample data is rebuilt with the policy below.
+
+To try the built app, with the same rules, from one origin: `bun run build`, then `bun run start`, and open <http://127.0.0.1:4174>. It listens on this computer only unless `HOST` says otherwise, uses `PORT` (default 4174), and serves only the loopback host names plus any listed in `PHLASK_ALLOWED_HOSTS` (comma-separated).
+
+### Who can do what
+
+One rule, in [`server/authorize.ts`](server/authorize.ts), for the dev server, `vite preview` and `bun run start`:
+
+| What | Who |
+| --- | --- |
+| Read the map's data, and the open suggestions | Anyone who can reach the server |
+| Suggest | Anyone, when the spam checks below pass |
+| Accept, reject (and direct writes, which the app never uses) | Only someone on the computer the server runs on |
+
+"On the computer" means all three: the connection comes from a loopback address (`127.0.0.1`, `::1`), the `Host` header is `localhost`, `127.0.0.1` or `[::1]`, and an `Origin` header, if the request has one, is that same address. So a maintainer reviews by running the app on their own computer. Anyone else who tries is refused, and the review screen says "Reviewing needs a maintainer running the app on their own computer for now." A phone on your network (`bun run dev -- --host`) can suggest but not review.
+
+Behind a proxy on the same machine, every connection comes from a loopback address. The `Host` check still refuses requests the proxy forwards under a public name, but a deployment behind a proxy needs a rule of its own (a sign-in) before it is used.
+
+### What is not protected
+
+The data API does not limit how often anyone suggests and does not screen what they send. The app adds two cheap checks, both made on the server before the suggestion is read:
+
+- **A honeypot.** The form has a box that people and screen readers never see. A suggestion sent with it filled in is refused.
+- **A fill time.** The app sends how long the form was open. A suggestion sent less than 3 seconds after the form opened, or without saying, is refused. The app waits out the 3 seconds itself, so a quick person is never refused.
+
+Both are weak. They stop scripts that fill in every box or post without reading the app. Anyone who reads this README can get past them.
+
+**Not protected:**
+
+- Someone sending many suggestions, by hand or by script. There is no rate limit and no CAPTCHA.
+- False, offensive or personal content. A reviewer is the only screen. The form asks people to leave out anything personal, and every suggestion, accepted or not, stays in the data copy's history once it is pushed.
+- The size of the review queue.
+- Reading: anyone who can reach the server can read the data and the open suggestions. The dev server and `bun run start` answer only the loopback host names by default, which stops another web page reading them through your browser, but anyone you let reach the server (with `--host` or `HOST`) can read everything, real data included.
+
+**Photos** are refused: the data has no attachment policy. Taking them would need a `[gitsheet.attachments]` table in the resources sheet's config (`maxSize`, `types`, `maxCount`), a file input in the form passed to the client's `submit` as `files`, and a place to show them in the review screen and the details panel. The data API already strips each photo's location and other metadata. A photo is in the repository's history as soon as it is sent, whether or not it is accepted, so it needs a reviewer's eye even more than text.
+
+### The data's policy
+
+The data API writes only to a sheet whose config says how. The sample data's resources sheet has:
+
+```toml
+# .gitsheets/resources.toml
+[gitsheet.submissions]
+mode = 'submission'
+allow = ['create', 'update']
+```
+
+`mode = 'submission'` means changes go through review; `allow` lets a suggestion add a place or change one, but not delete one. The providers sheet has no such table, so it takes no writes.
+
+The real data repository ([CodeForPhilly/phlask-data](https://github.com/CodeForPhilly/phlask-data)) takes no suggestions until the same table is added to its `.gitsheets/resources.toml`, after its `[gitsheet.fields.providers]` table. Its `[gitsheet.geometry]` table, which this version of the data API ignores, can be removed in the same commit.
+
+### The API on another origin
+
+The app calls the data API at `/api` on the origin it was loaded from. To build it for an API somewhere else, set `VITE_API_ORIGIN` when building (`VITE_API_ORIGIN=https://data.example.org bun run build` calls `https://data.example.org/api`). The data API sends no CORS headers, so that server would have to add them. Serving the app and the API from one origin, as `bun run start` does, needs none. The static site ignores the setting: it has no API.
 
 ## Static demo
 
@@ -111,7 +193,7 @@ The places file is a GeoJSON `FeatureCollection` with one feature per record, on
 
 gitsheets knows where a place's point is because the resources contract ([`contracts/phlask.me/resources/v1.json`](contracts/phlask.me/resources/v1.json)) marks the two fields: `"x-gitsheets-role": "latitude"` on `latitude` and `"x-gitsheets-role": "longitude"` on `longitude`. The marks are annotations: they never make a record valid or invalid. The ranges that keep coordinates on the globe are the fields' ordinary `minimum` and `maximum`. The data repository has the marks once it adopts this version of the contract.
 
-The data API that the dev server runs (`gitsheets-api` 2.18.0-rc.1) does not read those marks yet. It still needs its own `[gitsheet.geometry]` table in the resources sheet's config to answer `format=geojson`, so the sample data keeps that table, and so must the data repository for now. gitsheets itself ignores the table. It goes away when `gitsheets-api` reads the point from gitsheets.
+The data API that the dev server runs reads the same marks. An older pre-release of it needed a `[gitsheet.geometry]` table in the sheet's config instead; the version this app uses now ignores that table, so the sample data no longer has it, and the data repository can drop it.
 
 The app built this way (`vite build --mode static`) reads these files instead of the API. It takes each place's point and path from the GeoJSON features, just as it does from the API's GeoJSON. The app makes no points of its own. Only [`src/lib/data.ts`](src/lib/data.ts) knows which source it reads; the rest of the app gets the same data either way, and a test checks that both give the same result. The same app commit and data commit always give the same files.
 
@@ -119,7 +201,7 @@ The app built this way (`vite build --mode static`) reads these files instead of
 
 ### What it cannot do
 
-- **No writes.** A static site cannot save anything.
+- **No writes.** A static site cannot save anything. "Suggest a place" there opens a note saying suggestions are not available on the static preview, a place's details offer no edit, and the build holds no code that calls the write or review routes.
 - **Data changes need a rebuild.** The site shows the data commit it was built from. To show newer data, build and deploy again.
 
 ### The GitHub Pages deploy
@@ -159,15 +241,17 @@ The workflow uses the key only to copy the data, with plain git, before it insta
 | `bun run build:static` | Check types, then build the static site into `dist/` (see [Static demo](#static-demo)) |
 | `bun run export:static` | Build the static site without the type check |
 | `bun run preview:static` | Serve the static site under `/phlask-ng/`, as GitHub Pages does |
+| `bun run start` | Serve the build (`bun run build` first) and the data API from one origin, at <http://127.0.0.1:4174> (see [Suggesting and reviewing changes](#suggesting-and-reviewing-changes)) |
 
 ### Tests
 
 `bun run test` runs these kinds of test, all on invented data:
 
-- Unit tests for the labels, the filters and the settings.
+- Unit tests for the labels, the filters, the settings, the suggestion form's contract-driven fields and checks, the review screen's rows, and the rule for who may do what.
 - An integration test that builds a sample data repository, starts the app's own dev server config and reads through the API client, as the map does. It also checks that `data:pull` brings in new data and that a copy bound to another branch serves that branch.
 - An integration test that builds the static site from the sample data and checks its files, its data stamp, and that the places file is exactly what `gitsheets query resources --format=geojson` prints. It also checks that the app reads the same places from the files as from the API.
-- Two browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`. They check the map draws the expected number of places, and the static one also checks the legend, a link to a place after a hard reload, and that nothing asks for the data API. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap.
+- An integration test for the app server (`bun run start`): its files, the `index.html` fallback, the API with the same rule, and the host check.
+- Three browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`, and one that suggests and reviews on a phone-sized screen. They check the map draws the expected number of places. The static one also checks the legend, a link to a place after a hard reload, the note in place of suggestions, and that nothing asks for the data API. The suggestion one sends a place by tapping the map, accepts it from the review screen and finds it on the map, rejects a suggested edit after it is refused under another host name, and shows a refusal by the data's own rule next to its field. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap. Set `SCREENSHOT_DIR` to keep the suggestion test's screenshots.
 
 Tests keep their data under `.data/test` and never touch your copy of the data.
 
@@ -181,6 +265,8 @@ contracts/              JSON Schema contracts for the records (source of truth)
 server/                 runs in Node or Bun, not the browser
   settings.ts           reads the data settings
   data-repo.ts          makes and updates this checkout's data copy
+  authorize.ts          who may read, suggest, accept and reject
+  app-server.ts         serves the build and the data API from one origin
   sample-data.ts        the invented sample data
   static-export.ts      builds the static site, reading the data with gitsheets
   static-server.ts      serves it as GitHub Pages does
@@ -188,11 +274,17 @@ scripts/
   data.ts               the data:* commands
   export-static.ts      the export:static and build:static commands
   serve-static.ts       the preview:static command
+  serve.ts              the start command
   generate-types.ts     makes src/lib/contracts.gen.ts
+specs/                  what should be true, feature by feature (start here for new work)
+plans/                  work in flight
 src/
-  pages/MapPage.tsx     the map page: loading, filters in the URL, the open place
-  components/           the map, legend, details panel and data stamp
+  pages/MapPage.tsx     the map page: loading, filters in the URL, the open place, the form
+  pages/ReviewPages.tsx the review list and a suggestion's detail
+  components/           the map, legend, details panel, data stamp, suggestion form, pin map
   lib/data.ts           reads the data: from the API, or from the static files
+  lib/suggestion.ts     the form's fields, record and patch, from the contract
+  lib/writes.ts         sends suggestions and reviews them
   lib/                  the two readers, filters, labels, map style, generated types
 test/                   unit, integration and browser tests
 vite.config.ts          sets up the data copy and mounts the data API
@@ -204,11 +296,13 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 
 ## Not built yet
 
-- Writing: suggesting a new place or a change, and reviewing suggestions
-- Photos
+- Photos with a suggestion (see [What is not protected](#what-is-not-protected) for what it would take)
+- Sign-in, so maintainers can review from anywhere
+- Pushing accepted changes to the data repository's upstream
+- Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places
 - Directions
-- A production server with writes, and preview addresses for each push
+- A deployed server, and preview addresses for each push
 - The shared regional basemap
 
 ## How this differs from the live app
@@ -217,6 +311,6 @@ The live PHLASK app keeps its data in a hosted database and does much more than 
 
 ## Status
 
-The map reads and shows the data, from the dev server or as a static site on GitHub Pages. Nothing writes yet.
+The map reads and shows the data, from the dev server, the app server or as a static site on GitHub Pages. Visitors can suggest a place or an edit, and a maintainer running the app on their own computer reviews them. Accepted changes stay in the checkout's data copy until someone pushes them.
 
 Started by GrittyBot, Code for Philly's ops bot, an AI, working with Chris Alfano.
