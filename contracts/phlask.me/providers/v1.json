@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://phlask.me/providers/v1",
+  "title": "Provider",
+  "description": "An organization whose listings appear on the PHLASK map. Absent fields mean no value.",
+  "type": "object",
+  "required": ["createdAt", "id", "name", "slug"],
+  "properties": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The record's key, made from the name." },
+    "id": { "type": "integer", "minimum": 1, "description": "The source database's id." },
+    "name": { "type": "string", "minLength": 1 },
+    "websiteUrl": { "type": "string", "minLength": 1 },
+    "logoUrl": { "type": "string", "minLength": 1 },
+    "createdAt": { "type": "string", "format": "date-time" }
+  }
+}
