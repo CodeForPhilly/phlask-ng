@@ -3,7 +3,7 @@
 // - `api` (the default, `bun run dev`): the data API the dev server mounts at
 //   `/api`, which reads this checkout's data clone and has whole records.
 // - `static` (`bun run build:static`): the files the static export wrote under
-//   the site's base path, which hold only the published fields.
+//   the site's base path: gitsheets' GeoJSON for the places, and the providers.
 //
 // Nothing else in the app knows which; it sees the same `MapData` either way.
 // The build drops the branch it does not use.

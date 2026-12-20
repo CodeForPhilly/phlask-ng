@@ -1,11 +1,14 @@
 // Runs the static export on the invented sample data and checks what it
-// wrote: the file set, the data stamp, whole records (hidden and closed places
-// included), and that the app reads from the files the same MapData it reads
-// from the data API.
+// wrote: the file set, the data stamp, the places as gitsheets' GeoJSON (the
+// same bytes as `gitsheets query resources --format=geojson`), whole records
+// (hidden and closed places included), and that the app reads from the files
+// the same MapData it reads from the data API.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { openRepo } from "gitsheets";
 import { DataRepoError } from "../server/data-repo.ts";
 import { SAMPLE_PROVIDERS, SAMPLE_RESOURCES } from "../server/sample-data.ts";
 import { readDataSettings } from "../server/settings.ts";
@@ -17,7 +20,8 @@ import {
   normalizeBase,
 } from "../server/static-export.ts";
 import { loadApiData } from "../src/lib/apiData.ts";
-import { type Provider, type Resource } from "../src/lib/contracts.gen.ts";
+import { type Provider } from "../src/lib/contracts.gen.ts";
+import { type ResourceFeatures } from "../src/lib/places.ts";
 import {
   CURRENT_FILE,
   type StaticCurrent,
@@ -101,28 +105,65 @@ describe("the static export of the sample data", () => {
     expect(result.sample).toBe(true);
   });
 
-  test("every record is written whole, as a plain array in path order, hidden and closed ones included", () => {
-    const records = readJson<Resource[]>(resourcesFile(result.current.commit));
-    const paths = records.map((r) => `${r.resourceType.toLowerCase()}/${r.id}`);
-    expect(paths).toEqual(paths.toSorted());
+  test("gitsheets finds the point where the resources contract marks it", async () => {
+    const settings = sampleSettings();
+    const repo = await openRepo({ gitDir: settings.gitDir, branch: settings.ref });
+    const sheet = await repo.openSheet("resources", { ref: result.current.commit });
+    expect(await sheet.geometry()).toEqual({
+      form: "pair",
+      latitude: "latitude",
+      longitude: "longitude",
+    });
+  });
+
+  test("the places are gitsheets' own GeoJSON: the bytes `gitsheets query --format=geojson` prints", () => {
+    const { commit } = result.current;
+    const written = readFileSync(path.join(outDir, resourcesFile(commit)), "utf8");
+    const cli = execFileSync(
+      path.join(projectRoot, "node_modules/.bin/gitsheets"),
+      ["query", "resources", "--format=geojson", "--ref", commit],
+      {
+        encoding: "utf8",
+        env: { ...process.env, GIT_DIR: sampleSettings().gitDir },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    expect(written).toBe(cli);
+    // One feature per line, as gitsheets writes them.
+    expect(written.split("\n")).toHaveLength(SAMPLE_RESOURCES.length + 3);
+  });
+
+  test("every record is a feature, keyed by its path, whole, with its point; hidden and closed ones included", () => {
+    const collection = readJson<ResourceFeatures>(resourcesFile(result.current.commit));
+    expect(collection.type).toBe("FeatureCollection");
+    expect(Object.keys(collection).toSorted()).toEqual(["features", "type"]);
+    const paths = collection.features.map((feature) => feature.id);
     expect(paths.toSorted()).toEqual(
       SAMPLE_RESOURCES.map((r) => `${r.resourceType.toLowerCase()}/${r.id}`).toSorted(),
     );
-    expect(Object.keys(records[0] ?? {})).not.toContain("type");
-    const byId = new Map(records.map((record, index) => [paths[index], record]));
-    expect(byId.get("food/203")?.status).toBe("HIDDEN");
-    expect(byId.get("water/103")?.status).toBe("NONOPERATIONAL");
-    const pantry = byId.get("food/201");
+    const byPath = new Map(collection.features.map((feature) => [feature.id, feature]));
+    const filler = byPath.get("water/101");
+    expect(filler?.geometry).toEqual({ type: "Point", coordinates: [-75.1652, 39.9526] });
+    // The record is whole, the latitude and longitude kept.
+    expect(filler?.properties.latitude).toBe(39.9526);
+    expect(filler?.properties.longitude).toBe(-75.1652);
+    expect(byPath.get("food/203")?.properties.status).toBe("HIDDEN");
+    expect(byPath.get("water/103")?.properties.status).toBe("NONOPERATIONAL");
+    const pantry = byPath.get("food/201")?.properties;
     expect(pantry?.hours).toHaveLength(5);
     expect(pantry?.zipCode).toBe("19123");
     expect(pantry?.food?.organizationName).toBe("Example Food Network");
     expect(pantry?.source).toEqual({ type: "MANUAL" });
+    expect(collection.features.every((feature) => feature.geometry !== null)).toBe(true);
+    expect(result.resources).toBe(SAMPLE_RESOURCES.length);
+    expect(result.invalidGeometry).toBe(0);
+  });
 
+  test("the providers are a plain array of whole records, in path order", () => {
     const providers = readJson<Provider[]>(providersFile(result.current.commit));
     expect(providers.map((provider) => provider.slug)).toEqual(
       SAMPLE_PROVIDERS.map((provider) => provider.slug),
     );
-    expect(result.resources).toBe(SAMPLE_RESOURCES.length);
     expect(result.providers).toBe(SAMPLE_PROVIDERS.length);
   });
 

@@ -4,7 +4,7 @@
 
 import { type Client } from "gitsheets-api/client";
 import { type Provider, type Resource } from "./contracts.gen.ts";
-import { type MapData } from "./places.ts";
+import { type MapData, placesOf } from "./places.ts";
 
 export async function loadApiData(
   client: Client,
@@ -24,11 +24,7 @@ export async function loadApiData(
     source: options.source ?? "",
     branch: health.branch,
     commit: ref,
-    places: geojson.features.map((feature) => ({
-      path: feature.id,
-      resource: feature.properties,
-      coordinates: feature.geometry?.coordinates ?? null,
-    })),
+    places: placesOf(geojson),
     providers: new Map(providers.records.map((provider) => [provider.slug, provider])),
   };
 }
