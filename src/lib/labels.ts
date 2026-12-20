@@ -206,7 +206,7 @@ export const fieldLabels: Readonly<Record<string, string>> = {
   images: "Photos",
   "water.dispenserType": "Kind of tap",
   "water.tags": "Features",
-  "food.foodType": "Food",
+  "food.foodType": "Kind of food",
   "food.distributionType": "How to get it",
   "food.organizationName": "Organization's name",
   "food.organizationUrl": "Organization's website",

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { DataStamp } from "@/components/DataStamp.tsx";
 import { DetailsPanel } from "@/components/DetailsPanel.tsx";
 import { Legend } from "@/components/Legend.tsx";
-import { type MapFeatures, ResourceMap } from "@/components/ResourceMap.tsx";
+import { type LngLat, type MapFeatures, ResourceMap } from "@/components/ResourceMap.tsx";
+import { StaticNote } from "@/components/StaticNote.tsx";
 import { type ResourceType } from "@/lib/contracts.gen.ts";
 import { loadMapData } from "@/lib/data.ts";
 import { type MapData } from "@/lib/places.ts";
@@ -15,6 +16,26 @@ import {
   readFilters,
   writeFilters,
 } from "@/lib/filters.ts";
+
+/** `?suggest=new` opens the form for a new place, `?place=<path>&suggest=edit` for an edit. */
+const SUGGEST = "suggest";
+
+// The form, loaded when first opened. A static build has no form at all: the
+// condition is a constant there, so the bundler drops the import and every
+// write call with it (specs/behaviors/suggestions.md § The static site).
+const SuggestPanel =
+  import.meta.env.VITE_DATA_MODE === "static"
+    ? null
+    : lazy(async () => ({
+        default: (await import("@/components/SuggestPanel.tsx")).SuggestPanel,
+      }));
+
+/** Space the form covers, so the map's middle is the middle of what shows. */
+function formPadding(): { bottom?: number; right?: number } {
+  return window.matchMedia("(min-width: 640px)").matches
+    ? { right: 26 * 16 + 56 }
+    : { bottom: Math.round(window.innerHeight * 0.55) };
+}
 
 type LoadState =
   | { status: "loading" }
@@ -84,6 +105,25 @@ export function MapPage() {
   );
   const closedCount = useMemo(() => countClosed(located.map((place) => place.resource)), [located]);
   const selected = data?.places.find((place) => place.path === selectedPath) ?? null;
+  const suggestMode = searchParams.get(SUGGEST);
+  const suggesting = suggestMode === "new" || (suggestMode === "edit" && selected !== null);
+  const takenIds = useMemo(
+    () => new Set(data?.places.map((place) => place.resource.id) ?? []),
+    [data],
+  );
+
+  // The form's pin, the function that takes a spot picked on the map, and the map's middle.
+  const [pin, setPin] = useState<LngLat | null>(null);
+  const picker = useRef<((lngLat: LngLat) => void) | null>(null);
+  const center = useRef<LngLat | null>(null);
+  const onPickerChange = useCallback((next: ((lngLat: LngLat) => void) | null) => {
+    picker.current = next;
+  }, []);
+  const onPick = useCallback((lngLat: LngLat) => picker.current?.(lngLat), []);
+  const onCenter = useCallback((lngLat: LngLat) => {
+    center.current = lngLat;
+  }, []);
+  const mapCenter = useCallback(() => center.current, []);
 
   const update = useCallback(
     (change: (params: URLSearchParams) => URLSearchParams) =>
@@ -121,13 +161,44 @@ export function MapPage() {
       }),
     [update],
   );
+  const openSuggest = useCallback(
+    (mode: "new" | "edit") =>
+      update((params) => {
+        const next = new URLSearchParams(params);
+        if (mode === "new") {
+          next.delete(PLACE);
+        }
+        next.set(SUGGEST, mode);
+        return next;
+      }),
+    [update],
+  );
+  // Back to the map, or to the place's details after an edit.
+  const closeSuggest = useCallback(
+    () =>
+      update((params) => {
+        const next = new URLSearchParams(params);
+        next.delete(SUGGEST);
+        return next;
+      }),
+    [update],
+  );
+  const suggestEdit = useCallback(() => openSuggest("edit"), [openSuggest]);
 
   return (
     <main className="relative h-dvh w-full overflow-hidden">
       <h1 className="sr-only">
         PHLASK experiment: free water, food, foraging and bathrooms in Philadelphia
       </h1>
-      <ResourceMap features={features} selectedPath={selectedPath} onSelect={select} />
+      <ResourceMap
+        features={features}
+        selectedPath={suggesting ? null : selectedPath}
+        onSelect={select}
+        onPick={suggesting && SuggestPanel ? onPick : undefined}
+        pin={suggesting ? pin : null}
+        onCenter={onCenter}
+        padding={suggesting && SuggestPanel ? formPadding() : undefined}
+      />
 
       <div className="absolute top-3 left-3 z-10">
         {data && (
@@ -183,13 +254,63 @@ export function MapPage() {
         </div>
       )}
 
-      {data && selected && (
+      {data && selected && !suggesting && (
         <DetailsPanel
           key={selected.path}
           place={selected}
           providers={data.providers}
           onClose={closeDetails}
+          onSuggestEdit={SuggestPanel ? suggestEdit : undefined}
         />
+      )}
+
+      {data && suggesting && SuggestPanel && (
+        <Suspense
+          fallback={
+            <p
+              role="status"
+              className="absolute inset-x-3 bottom-3 z-20 rounded-lg bg-background p-3 shadow-lg"
+            >
+              Opening the form…
+            </p>
+          }
+        >
+          <SuggestPanel
+            key={suggestMode === "edit" ? `edit:${selectedPath}` : "new"}
+            original={suggestMode === "edit" ? selected : null}
+            takenIds={takenIds}
+            onPickerChange={onPickerChange}
+            onPinChange={setPin}
+            mapCenter={mapCenter}
+            onClose={closeSuggest}
+          />
+        </Suspense>
+      )}
+
+      {suggesting && !SuggestPanel && (
+        <div className="absolute inset-x-3 bottom-10 z-20 mx-auto max-w-md">
+          <StaticNote onClose={closeSuggest} />
+        </div>
+      )}
+
+      {data && !suggesting && (
+        <div className="absolute right-2 bottom-9 z-0 flex flex-col items-end gap-2 sm:bottom-8">
+          <button
+            type="button"
+            onClick={() => openSuggest("new")}
+            className="min-h-11 rounded-full bg-slate-800 px-4 font-semibold text-white shadow-lg hover:bg-slate-700"
+          >
+            Suggest a place
+          </button>
+          {SuggestPanel && (
+            <Link
+              to="/review"
+              className="rounded bg-background/90 px-2 py-1 text-sm underline shadow"
+            >
+              Review suggestions
+            </Link>
+          )}
+        </div>
       )}
 
       {data && (

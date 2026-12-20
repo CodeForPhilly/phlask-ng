@@ -10,7 +10,7 @@
 
 import { createClient } from "gitsheets-api/client";
 import { loadApiData } from "./apiData.ts";
-import { API_PREFIX } from "./config.ts";
+import { apiBaseUrl } from "./config.ts";
 import { type MapData } from "./places.ts";
 import { loadStaticData } from "./staticData.ts";
 
@@ -18,7 +18,7 @@ export function loadMapData(signal?: AbortSignal): Promise<MapData> {
   if (import.meta.env.VITE_DATA_MODE === "static") {
     return loadStaticData(import.meta.env.BASE_URL, signal);
   }
-  return loadApiData(createClient({ baseUrl: API_PREFIX }), {
+  return loadApiData(createClient({ baseUrl: apiBaseUrl() }), {
     source: import.meta.env.VITE_PHLASK_DATA_SOURCE,
     signal,
   });
