@@ -78,6 +78,62 @@ To build a sample repository somewhere else, for example to try your own changes
 bun run data:sample -- ../my-phlask-data.git
 ```
 
+## Static demo
+
+The app can also be built as a plain static website: the app plus the data, as files, with no server behind it. This is how it runs on GitHub Pages, which serves files only, at almost no cost.
+
+### Build and try it
+
+```bash
+bun run build:static
+bun run preview:static
+```
+
+Then open <http://127.0.0.1:4173/phlask-ng/>.
+
+`build:static` checks the types, then builds the site into `dist/` for the address `/phlask-ng/`, where GitHub Pages serves this repository. It uses the same data settings as `bun run dev` (see [Settings](#settings)), so with no settings it builds from the sample data. To build for another address or into another folder: `bun run build:static -- --base / --out site`.
+
+`preview:static` serves `dist/` the way GitHub Pages does: plain files under `/phlask-ng/`, nothing else. Give it the same `--base` and `--dir` if you changed them.
+
+### How it works
+
+The static build reads the data commit itself, with the [gitsheets](https://github.com/JarvusInnovations/gitsheets) library: the same calls the `gitsheets` command line makes for `gitsheets head` and `gitsheets query --ref <commit>`. It takes the branch's tip once, as a commit id, and reads both sheets at that commit, so the files always agree with each other. No API server runs: the export needs records, not HTTP. `gitsheets-api` is only for the dev server.
+
+It writes plain files:
+
+| File | What it holds |
+| --- | --- |
+| `data/current.json` | The data's name, branch and commit. The stamp on the map shows them, and says "sample data" when it is. |
+| `data/commits/<commit>/resources.json` | Every place at that commit: a JSON array of the records, in path order |
+| `data/commits/<commit>/providers.json` | Every provider at that commit, the same way |
+
+The app built this way (`vite build --mode static`) reads these files instead of the API, and makes each place's map point from its latitude and longitude by the same rule the API uses. Only [`src/lib/data.ts`](src/lib/data.ts) knows which source it reads; the rest of the app gets the same data either way, and a test checks that both give the same result. The same app commit and data commit always give the same files.
+
+**The static site publishes the whole of each record** in the data commit it is built from: every field, including the places the map hides and those marked closed. Anyone can download the files. Build it from real data only when that data may be public.
+
+### What it cannot do
+
+- **No writes.** A static site cannot save anything.
+- **Data changes need a rebuild.** The site shows the data commit it was built from. To show newer data, build and deploy again.
+
+### The GitHub Pages deploy
+
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) builds the static site and deploys it to GitHub Pages on every push to `develop`. To deploy by hand, for example after the data changed, run the **Pages** workflow from the Actions tab.
+
+By default it publishes the **sample data**. To publish the real data instead, a repository admin does this. **Doing so publishes every record in the data repository's branch to anyone on the web.**
+
+1. In the data repository (CodeForPhilly/phlask-data), add a deploy key: Settings → Deploy keys → Add deploy key. Make a new key pair for it alone (`ssh-keygen -t ed25519 -N "" -f phlask-data-pages`), paste the public half, and leave "Allow write access" off.
+2. In this repository, Settings → Secrets and variables → Actions:
+   - Secret `PHLASK_DATA_DEPLOY_KEY`: the private half of that key. Then delete both halves from your computer.
+   - Variable `PHLASK_DATA_UPSTREAM`: the data repository's SSH address, `git@github.com:CodeForPhilly/phlask-data.git`.
+   - Variable `PHLASK_DATA_REF` (optional): the branch to publish. Default: `main`.
+3. Settings → Pages → Build and deployment → Source: **GitHub Actions**. (This is needed for the sample data too.)
+4. Run the Pages workflow.
+
+To go back to the sample data, delete the `PHLASK_DATA_UPSTREAM` variable and run the workflow again.
+
+The workflow uses the key only to copy the data, with plain git, before it installs any packages, and deletes it straight after. It checks GitHub's identity against GitHub's published host keys, written into the workflow.
+
 ## Scripts
 
 | Command | What it does |
@@ -94,14 +150,18 @@ bun run data:sample -- ../my-phlask-data.git
 | `bun run typecheck` | Check types |
 | `bun run build` | Build the app into `dist/` |
 | `bun run preview` | Serve the build, with the data API, to try it |
+| `bun run build:static` | Check types, then build the static site into `dist/` (see [Static demo](#static-demo)) |
+| `bun run export:static` | Build the static site without the type check |
+| `bun run preview:static` | Serve the static site under `/phlask-ng/`, as GitHub Pages does |
 
 ### Tests
 
-`bun run test` runs three kinds of test, all on invented data:
+`bun run test` runs these kinds of test, all on invented data:
 
 - Unit tests for the labels, the filters and the settings.
 - An integration test that builds a sample data repository, starts the app's own dev server config and reads through the API client, as the map does. It also checks that `data:pull` brings in new data and that a copy bound to another branch serves that branch.
-- A browser test that starts the app, opens it in headless Chrome and checks the map draws the expected number of places. It needs Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap.
+- An integration test that builds the static site from the sample data and checks its files and its data stamp, and that the app reads the same places from the files as from the API.
+- Two browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`. They check the map draws the expected number of places, and the static one also checks the legend, a link to a place after a hard reload, and that nothing asks for the data API. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap.
 
 Tests keep their data under `.data/test` and never touch your copy of the data.
 
@@ -116,13 +176,18 @@ server/                 runs in Node or Bun, not the browser
   settings.ts           reads the data settings
   data-repo.ts          makes and updates this checkout's data copy
   sample-data.ts        the invented sample data
+  static-export.ts      builds the static site, reading the data with gitsheets
+  static-server.ts      serves it as GitHub Pages does
 scripts/
   data.ts               the data:* commands
+  export-static.ts      the export:static and build:static commands
+  serve-static.ts       the preview:static command
   generate-types.ts     makes src/lib/contracts.gen.ts
 src/
   pages/MapPage.tsx     the map page: loading, filters in the URL, the open place
   components/           the map, legend, details panel and data stamp
-  lib/                  data loading, filters, labels, map style, generated types
+  lib/data.ts           reads the data: from the API, or from the static files
+  lib/                  the two readers, filters, labels, map style, generated types
 test/                   unit, integration and browser tests
 vite.config.ts          sets up the data copy and mounts the data API
 ```
@@ -137,7 +202,7 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 - Photos
 - Search, and a list of places
 - Directions
-- A production server and preview addresses for each push
+- A production server with writes, and preview addresses for each push
 - The shared regional basemap
 
 ## How this differs from the live app
@@ -146,6 +211,6 @@ The live PHLASK app keeps its data in a hosted database and does much more than 
 
 ## Status
 
-A first slice: the map reads and shows the data. Nothing writes yet.
+The map reads and shows the data, from the dev server or as a static site on GitHub Pages. Nothing writes yet.
 
 Started by GrittyBot, Code for Philly's ops bot, an AI, working with Chris Alfano.

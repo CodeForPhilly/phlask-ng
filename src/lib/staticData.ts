@@ -1,0 +1,74 @@
+// Reads the data from the static site's files, which the static export
+// (scripts/export-static.ts) wrote under the site's base path:
+//
+//   data/current.json                       which data the site shows:
+//                                           { source, branch, commit }
+//   data/commits/<commit>/resources.json    every resources record, whole,
+//                                           as a JSON array in path order
+//   data/commits/<commit>/providers.json    every providers record, likewise
+//
+// The files hold plain records; the map's points are made from each record's
+// latitude and longitude here, by the same rule the data API uses.
+// `current.json` changes with every deploy; the files under a commit never do.
+
+import { type Provider, type Resource } from "./contracts.gen.ts";
+import { type MapData, placePath, pointOf } from "./places.ts";
+
+export const STATIC_DATA_DIR = "data";
+export const CURRENT_FILE = `${STATIC_DATA_DIR}/current.json`;
+
+export function resourcesFile(commit: string): string {
+  return `${STATIC_DATA_DIR}/commits/${commit}/resources.json`;
+}
+
+export function providersFile(commit: string): string {
+  return `${STATIC_DATA_DIR}/commits/${commit}/providers.json`;
+}
+
+/** `data/current.json` */
+export interface StaticCurrent {
+  /** A short name for the data: "sample data", or the data repository's name. */
+  source: string;
+  /** The data branch the export read. */
+  branch: string | null;
+  /** The commit the export read, in full. */
+  commit: string;
+}
+
+async function getJson<T>(url: string, init: RequestInit, fetchFn: typeof fetch): Promise<T> {
+  const response = await fetchFn(url, init);
+  if (!response.ok) {
+    throw new Error(`Could not load ${url}: ${response.status} ${response.statusText}`.trim());
+  }
+  return (await response.json()) as T;
+}
+
+/** `baseUrl` is the site's base path (or a full URL), ending in `/`. */
+export async function loadStaticData(
+  baseUrl: string,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<MapData> {
+  // Revalidated every time, so a new deploy shows at once; the files it
+  // names never change, so they may come from the cache.
+  const current = await getJson<StaticCurrent>(
+    `${baseUrl}${CURRENT_FILE}`,
+    { signal, cache: "no-cache" },
+    fetchFn,
+  );
+  const [resources, providers] = await Promise.all([
+    getJson<Resource[]>(`${baseUrl}${resourcesFile(current.commit)}`, { signal }, fetchFn),
+    getJson<Provider[]>(`${baseUrl}${providersFile(current.commit)}`, { signal }, fetchFn),
+  ]);
+  return {
+    source: current.source,
+    branch: current.branch,
+    commit: current.commit,
+    places: resources.map((resource) => ({
+      path: placePath(resource),
+      resource,
+      coordinates: pointOf(resource),
+    })),
+    providers: new Map(providers.map((provider) => [provider.slug, provider])),
+  };
+}

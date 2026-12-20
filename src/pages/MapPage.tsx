@@ -5,7 +5,8 @@ import { DetailsPanel } from "@/components/DetailsPanel.tsx";
 import { Legend } from "@/components/Legend.tsx";
 import { type MapFeatures, ResourceMap } from "@/components/ResourceMap.tsx";
 import { type ResourceType } from "@/lib/contracts.gen.ts";
-import { type MapData, loadMapData } from "@/lib/data.ts";
+import { loadMapData } from "@/lib/data.ts";
+import { type MapData } from "@/lib/places.ts";
 import {
   PLACE,
   countByType,
@@ -193,7 +194,7 @@ export function MapPage() {
 
       {data && (
         <div className="pointer-events-none absolute bottom-9 left-2 z-0 sm:bottom-2">
-          <DataStamp branch={data.branch} commit={data.commit} />
+          <DataStamp source={data.source} branch={data.branch} commit={data.commit} />
         </div>
       )}
     </main>

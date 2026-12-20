@@ -1,0 +1,126 @@
+name: Pages
+
+# Builds the static site (`bun run build:static`) and deploys it to GitHub
+# Pages, on every push to develop and on demand.
+#
+# The data: invented sample data, unless the repository variable
+# PHLASK_DATA_UPSTREAM names a data repository by its SSH address. Then the
+# secret PHLASK_DATA_DEPLOY_KEY (a read-only deploy key on that repository)
+# is used once, by plain git, to clone the branch PHLASK_DATA_REF (default
+# main), and is deleted before any package code runs. The site publishes every
+# field of every record at that commit. See README: Static demo.
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'contracts/**'
+      - 'public/**'
+      - 'scripts/**'
+      - 'server/**'
+      - 'src/**'
+      - '.tool-versions'
+      - 'bun.lock'
+      - 'index.html'
+      - 'package.json'
+      - 'tsconfig*.json'
+      - 'vite.config.ts'
+      - '.github/actions/setup-asdf/**'
+      - '.github/workflows/pages.yml'
+  # Run by hand to publish new data: a data change makes no push here.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a deploy that has started is never cancelled.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the static site
+    # Only develop deploys, even when run by hand from another branch.
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v6
+
+      # Runs only when the variable is set, before anything from npm is
+      # installed. The key is written to a 0600 file in the runner's temp
+      # folder, used by this one git command, and removed when the step ends.
+      - name: Clone the data repository
+        if: vars.PHLASK_DATA_UPSTREAM != ''
+        env:
+          PHLASK_DATA_UPSTREAM: ${{ vars.PHLASK_DATA_UPSTREAM }}
+          PHLASK_DATA_REF: ${{ vars.PHLASK_DATA_REF || 'main' }}
+          DEPLOY_KEY: ${{ secrets.PHLASK_DATA_DEPLOY_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$PHLASK_DATA_UPSTREAM" in
+            git@github.com:*|ssh://git@github.com/*) ;;
+            *)
+              echo "::error::PHLASK_DATA_UPSTREAM must be the data repository's SSH address on github.com, such as git@github.com:CodeForPhilly/phlask-data.git"
+              exit 1
+              ;;
+          esac
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::PHLASK_DATA_UPSTREAM is set but the secret PHLASK_DATA_DEPLOY_KEY is not. Add the deploy key, or remove the variable to publish sample data."
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/phlask-data-deploy-key"
+          known_hosts="$RUNNER_TEMP/github-known-hosts"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$key"
+          unset DEPLOY_KEY
+          # GitHub's published host keys (https://api.github.com/meta, ssh_keys).
+          cat > "$known_hosts" <<'KNOWN_HOSTS'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          KNOWN_HOSTS
+          export GIT_SSH_COMMAND="ssh -F /dev/null -i '$key' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='$known_hosts'"
+          export GIT_TERMINAL_PROMPT=0
+          # The export reads this clone; its origin must be the variable, as written.
+          git clone --bare --quiet --single-branch --branch "$PHLASK_DATA_REF" -- \
+            "$PHLASK_DATA_UPSTREAM" .data/phlask-data.git
+
+      - uses: ./.github/actions/setup-asdf
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the static site
+        env:
+          PHLASK_DATA_UPSTREAM: ${{ vars.PHLASK_DATA_UPSTREAM }}
+          PHLASK_DATA_REF: ${{ vars.PHLASK_DATA_REF || 'main' }}
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: bun run build:static -- --out dist --base "$BASE_PATH/"
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
