@@ -29,10 +29,11 @@ async function stopProcess(child: ChildProcess): Promise<void> {
 export async function startDevServer(
   env: Record<string, string>,
   timeoutMs = 60_000,
+  options: { port?: number; args?: string[] } = {},
 ): Promise<DevServer> {
   const child = spawn(
     path.join(projectRoot, "node_modules/.bin/vite"),
-    ["--port", "5390", "--clearScreen", "false"],
+    ["--port", String(options.port ?? 5390), "--clearScreen", "false", ...(options.args ?? [])],
     {
       cwd: projectRoot,
       env: { ...process.env, ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
