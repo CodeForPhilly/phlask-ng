@@ -10,6 +10,7 @@
     "export:static": "bun scripts/export-static.ts",
     "preview": "vite preview",
     "preview:static": "bun scripts/serve-static.ts",
+    "start": "bun scripts/serve.ts",
     "typecheck": "tsc -b",
     "lint": "oxlint src server scripts test vite.config.ts",
     "format": "oxfmt src server scripts test vite.config.ts",
