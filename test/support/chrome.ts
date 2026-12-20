@@ -17,6 +17,8 @@ interface Pending {
 export class Page {
   /** The page's console messages and uncaught errors, for test failure reports. */
   readonly logs: string[] = [];
+  /** The URL of every request the page made, in order. */
+  readonly requests: string[] = [];
   #socket: WebSocket;
   #nextId = 1;
   #pending = new Map<number, Pending>();
@@ -45,7 +47,9 @@ export class Page {
   }
 
   #record(method: string | undefined, params: Record<string, unknown> | undefined): void {
-    if (method === "Runtime.consoleAPICalled") {
+    if (method === "Network.requestWillBeSent") {
+      this.requests.push((params as { request: { url: string } }).request.url);
+    } else if (method === "Runtime.consoleAPICalled") {
       const { type, args } = params as {
         type: string;
         args: { value?: unknown; description?: string }[];
@@ -103,6 +107,11 @@ export class Page {
 
   async goto(url: string): Promise<void> {
     await this.send("Page.navigate", { url });
+  }
+
+  /** Reloads the page, bypassing the cache, as a hard reload does. */
+  async reload(): Promise<void> {
+    await this.send("Page.reload", { ignoreCache: true });
   }
 
   async setViewport(width: number, height: number, mobile = false): Promise<void> {
@@ -193,6 +202,7 @@ export class Browser {
     const page = new Page(socket);
     await page.send("Page.enable");
     await page.send("Runtime.enable");
+    await page.send("Network.enable");
     return new Browser(page, child, profile);
   }
 
