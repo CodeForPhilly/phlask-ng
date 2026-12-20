@@ -10,7 +10,9 @@
     "typecheck": "tsc -b",
     "lint": "oxlint src server scripts test vite.config.ts",
     "format": "oxfmt src server scripts test vite.config.ts",
-    "format:check": "oxfmt --check src server scripts test vite.config.ts"
+    "format:check": "oxfmt --check src server scripts test vite.config.ts",
+    "types:generate": "bun scripts/generate-types.ts",
+    "test": "bun test"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
