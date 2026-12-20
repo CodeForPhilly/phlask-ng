@@ -1,7 +1,8 @@
 // Builds the static site from the invented sample data, serves it from a
 // plain static file server under /phlask-ng/ (as GitHub Pages does), opens it
 // in headless Chrome and checks the map, the legend, a deep link after a hard
-// reload, and that nothing asks for the data API. Needs Chrome (CHROME_PATH,
+// reload, that the places come from the GeoJSON file, and that nothing asks
+// for the data API. Needs Chrome (CHROME_PATH,
 // default /usr/bin/google-chrome) and the network for the basemap.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -134,6 +135,17 @@ test("the app asked only for files under the base path, and for nothing at an /a
     .filter((request) => request.origin === origin)
     .map((request) => `${request.pathname}${request.search}`);
   expect(local).toContain(`${BASE}data/current.json`);
+  // The places come from gitsheets' GeoJSON, the providers from their plain array
+  // (each page load above asks for both).
+  const commitFiles = local.filter((request) => request.startsWith(`${BASE}data/commits/`));
+  expect(
+    [
+      ...new Set(commitFiles.map((request) => request.replace(/[0-9a-f]{40}/u, "<commit>"))),
+    ].toSorted(),
+  ).toEqual([
+    `${BASE}data/commits/<commit>/providers.json`,
+    `${BASE}data/commits/<commit>/resources.geojson`,
+  ]);
   expect(local.filter((request) => !request.startsWith(BASE))).toEqual([]);
   const apiRequests = fromPage
     .filter((request) => /\/api(?:\/|$)/u.test(request.pathname))

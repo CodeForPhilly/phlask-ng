@@ -103,3 +103,16 @@ test(
     }),
   60_000,
 );
+
+test("the map read the places as GeoJSON from the API, pinned to one commit", () => {
+  const { page: p } = page();
+  const geojson = p.requests
+    .filter((request) => /^https?:/u.test(request))
+    .map((request) => new URL(request))
+    .filter((request) => request.pathname.endsWith("/v0/sheets/resources/records"));
+  expect(geojson.length).toBeGreaterThan(0);
+  for (const request of geojson) {
+    expect(request.searchParams.get("format")).toBe("geojson");
+    expect(request.searchParams.get("ref")).toMatch(/^[0-9a-f]{40}$/u);
+  }
+});

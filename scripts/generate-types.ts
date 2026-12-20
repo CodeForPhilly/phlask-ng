@@ -3,7 +3,9 @@
 // contract changes; test/contracts-gen.test.ts fails while the file is stale.
 //
 // It reads only the parts of JSON Schema the contracts use, and stops with an
-// error on anything else, so a new keyword is never silently dropped.
+// error on anything else, so a new keyword is never silently dropped. `x-`
+// keywords are annotations for tools (gitsheets reads `x-gitsheets-role` to find
+// a record's point): they never change a value's type, so it skips them.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -81,7 +83,7 @@ class Generator {
 
   check(schema: Schema, where: string): void {
     for (const key of Object.keys(schema)) {
-      if (!CONSTRAINTS.has(key) && !SHAPE.has(key)) {
+      if (!key.startsWith("x-") && !CONSTRAINTS.has(key) && !SHAPE.has(key)) {
         throw new Error(`${where}: the keyword ${key} is not supported by the type generator`);
       }
     }

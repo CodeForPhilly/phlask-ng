@@ -43,8 +43,14 @@ async function main(): Promise<void> {
   log(`Static site in ${path.relative(process.cwd(), result.outDir) || "."}, for ${result.base}`);
   log(
     `Data: ${result.current.source}, branch ${result.current.branch ?? "(none)"} at ${result.current.commit.slice(0, 7)}: ` +
-      `${result.resources} resources, ${result.providers} providers, whole records`,
+      `${result.resources} resources (gitsheets' GeoJSON), ${result.providers} providers, whole records`,
   );
+  if (result.invalidGeometry > 0) {
+    log(
+      `${result.invalidGeometry} resources hold coordinates gitsheets could not make a point of; ` +
+        "they are written with no point. Run: gitsheets check resources",
+    );
+  }
   for (const file of result.files.filter((name) => name.startsWith("data/"))) {
     const bytes = readFileSync(path.join(result.outDir, file));
     log(`  ${file}  ${kb(bytes.length)} (gzip ${kb(gzipSync(bytes).length)})`);

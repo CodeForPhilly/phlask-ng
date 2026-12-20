@@ -1,28 +1,33 @@
 // Builds the static site: the app in static mode plus the data files it
 // reads, for one commit of the data. GitHub Pages serves files only, so the
 // export reads that commit here with the gitsheets library, the same calls
-// the gitsheets CLI makes (`git sheet head`, `git sheet query --ref`), and
-// writes each sheet's records whole, as plain JSON (layout:
-// src/lib/staticData.ts). No API server is involved: the export needs records,
-// not HTTP. The site publishes every field of every record, hidden and closed
-// places included, at that commit.
+// the gitsheets CLI makes (`gitsheets head`, `gitsheets query --ref`), and
+// writes the files whole (layout: src/lib/staticData.ts). The places are
+// gitsheets' own GeoJSON (`sheet.queryGeoJSON()`, what `gitsheets query
+// resources --format=geojson --ref <commit>` prints), streamed to the file as
+// gitsheets encodes it; the points come from the fields the resources contract
+// marks with `x-gitsheets-role`. The providers are a plain array of records.
+// No API server is involved: the export needs records, not HTTP. The site
+// publishes every field of every record, hidden and closed places included, at
+// that commit.
 //
 // The same app commit and data commit give the same files.
 
-import { readdirSync } from "node:fs";
+import { createWriteStream, readdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { openRepo } from "gitsheets";
 import { build } from "vite";
-import { type Provider, type Resource } from "../src/lib/contracts.gen.ts";
-import { placePath } from "../src/lib/places.ts";
+import { type Provider } from "../src/lib/contracts.gen.ts";
 import {
   CURRENT_FILE,
   type StaticCurrent,
   providersFile,
   resourcesFile,
 } from "../src/lib/staticData.ts";
-import { type DataRepo, ensureDataRepo } from "./data-repo.ts";
+import { ensureDataRepo } from "./data-repo.ts";
 import { type DataSettings, describeUpstream } from "./settings.ts";
 
 /** Where the site is served on GitHub Pages for this repository. */
@@ -48,8 +53,10 @@ export interface ExportResult {
   base: string;
   current: StaticCurrent;
   sample: boolean;
-  /** Resources written. */
+  /** Resources written: features in the GeoJSON. */
   resources: number;
+  /** Of those, how many gitsheets wrote with no point (`geometry: null`) though they hold coordinates it could not use. */
+  invalidGeometry: number;
   /** Providers written. */
   providers: number;
   /** Every file in the site, relative to `outDir`, sorted. */
@@ -78,52 +85,61 @@ export function checkOutDir(outDir: string, projectRoot: string): void {
   }
 }
 
+type Repo = Awaited<ReturnType<typeof openRepo>>;
+
 /** By code point, as the data API orders records by path. */
 function byPath(a: { path: string }, b: { path: string }): number {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
 /**
- * Every record of `name` at `commit`, whole, in path order. The sheet is
+ * Every providers record at `commit`, whole, in path order. The sheet is
  * opened pinned to the commit id, so every read sees that one tree, however
  * the branch moves meanwhile.
  */
-async function readSheet<T>(
-  repo: Awaited<ReturnType<typeof openRepo>>,
-  name: string,
-  commit: string,
-): Promise<{ path: string; record: T }[]> {
-  const sheet = await repo.openSheet(name, { ref: commit });
+async function readProviders(repo: Repo, commit: string): Promise<Provider[]> {
+  const sheet = await repo.openSheet("providers", { ref: commit });
   const records = await sheet.queryAll();
   const withPaths = await Promise.all(
     records.map(async (record) => ({
       path: await sheet.pathForRecord(record),
-      record: record as T,
+      record: record as unknown as Provider,
     })),
   );
-  return withPaths.toSorted(byPath);
+  return withPaths.toSorted(byPath).map(({ record }) => record);
 }
 
-/** Both sheets at the clone's branch tip, read once as a commit id. */
-async function readData(data: DataRepo): Promise<{ resources: Resource[]; providers: Provider[] }> {
-  const repo = await openRepo({ gitDir: data.gitDir, branch: data.ref });
-  const [resources, providers] = await Promise.all([
-    readSheet<Resource>(repo, "resources", data.commit),
-    readSheet<Provider>(repo, "providers", data.commit),
-  ]);
-  // The app finds a place by `<type>/<id>`; refuse data whose paths are made otherwise.
-  for (const { path: recordPath, record } of resources) {
-    if (recordPath !== placePath(record)) {
-      throw new ExportError(
-        `A resources record is stored at ${recordPath}, not ${placePath(record)}. The app keys ` +
-          "places by <type>/<id>: update placePath in src/lib/places.ts to match the sheet's path template.",
-      );
+/**
+ * Writes the resources sheet at `commit` to `target` as gitsheets' GeoJSON,
+ * chunk by chunk as gitsheets encodes it, ending in a newline as the CLI does.
+ * gitsheets writes one feature per chunk, between the collection's opening and
+ * its close, so the chunks count the features.
+ */
+async function writeResourcesGeoJSON(
+  repo: Repo,
+  commit: string,
+  target: string,
+): Promise<{ features: number; invalidGeometry: number }> {
+  const sheet = await repo.openSheet("resources", { ref: commit });
+  let chunks = 0;
+  let invalidGeometry = 0;
+  async function* geojson(): AsyncGenerator<string> {
+    for await (const chunk of sheet.queryGeoJSON(
+      {},
+      {
+        onInvalidGeometry: () => {
+          invalidGeometry++;
+        },
+      },
+    )) {
+      chunks++;
+      yield chunk;
     }
+    yield "\n";
   }
-  return {
-    resources: resources.map(({ record }) => record),
-    providers: providers.map(({ record }) => record),
-  };
+  await mkdir(path.dirname(target), { recursive: true });
+  await pipeline(Readable.from(geojson()), createWriteStream(target));
+  return { features: chunks - 2, invalidGeometry };
 }
 
 function listFiles(dir: string, prefix = ""): string[] {
@@ -163,20 +179,23 @@ export async function exportStaticSite(options: ExportOptions): Promise<ExportRe
   });
 
   log(`Reading ${repo.commit.slice(0, 7)} with gitsheets …`);
-  const data = await readData(repo);
-
+  const data = await openRepo({ gitDir: repo.gitDir, branch: repo.ref });
   const current: StaticCurrent = { source, branch: repo.ref, commit: repo.commit };
+  const [resources, providers] = await Promise.all([
+    writeResourcesGeoJSON(data, repo.commit, path.join(outDir, resourcesFile(repo.commit))),
+    readProviders(data, repo.commit),
+  ]);
+  await writeJson(outDir, providersFile(repo.commit), providers);
   await writeJson(outDir, CURRENT_FILE, current);
-  await writeJson(outDir, resourcesFile(repo.commit), data.resources);
-  await writeJson(outDir, providersFile(repo.commit), data.providers);
 
   return {
     outDir,
     base,
     current,
     sample: repo.sample,
-    resources: data.resources.length,
-    providers: data.providers.length,
+    resources: resources.features,
+    invalidGeometry: resources.invalidGeometry,
+    providers: providers.length,
     files: listFiles(outDir).toSorted(),
   };
 }

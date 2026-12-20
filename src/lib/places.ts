@@ -25,35 +25,28 @@ export interface MapData {
 }
 
 /**
- * A place's point, by the data API's own rule for GeoJSON: both fields hold
- * numbers, latitude in [-90, 90] and longitude in [-180, 180]. Otherwise
- * `null`: the record is kept but has no point on the map.
+ * The places sheet as GeoJSON, as gitsheets encodes it (`sheet.queryGeoJSON()`,
+ * `gitsheets query resources --format=geojson`, and the data API's
+ * `format=geojson`): a feature per record, `id` the record's path, the record
+ * whole as `properties`, and `geometry` the point gitsheets made from the
+ * fields the contract marks (`x-gitsheets-role`), or `null` when the record
+ * has no usable point.
  */
-export function pointOf(record: {
-  latitude?: unknown;
-  longitude?: unknown;
-}): [number, number] | null {
-  const { latitude, longitude } = record;
-  if (
-    typeof latitude !== "number" ||
-    typeof longitude !== "number" ||
-    !Number.isFinite(latitude) ||
-    !Number.isFinite(longitude) ||
-    latitude < -90 ||
-    latitude > 90 ||
-    longitude < -180 ||
-    longitude > 180
-  ) {
-    return null;
-  }
-  return [longitude, latitude];
+export interface ResourceFeatures {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    id: string;
+    geometry: { type: "Point"; coordinates: [number, number] } | null;
+    properties: Resource;
+  }[];
 }
 
-/**
- * A resource's path in its sheet, as the sheet's path template renders it:
- * `<type in lower case>/<id>`. The static export checks every record against
- * the template, so the two cannot drift apart unnoticed.
- */
-export function placePath(resource: Pick<Resource, "resourceType" | "id">): string {
-  return `${resource.resourceType.toLowerCase()}/${resource.id}`;
+/** The places, in the order gitsheets wrote them, keyed by the path gitsheets gave each one. */
+export function placesOf(collection: ResourceFeatures): Place[] {
+  return collection.features.map((feature) => ({
+    path: feature.id,
+    resource: feature.properties,
+    coordinates: feature.geometry?.coordinates ?? null,
+  }));
 }

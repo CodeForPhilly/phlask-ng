@@ -66,7 +66,7 @@ To switch to another data repository, change `PHLASK_DATA_UPSTREAM`, delete `.da
 
 ### Use other data
 
-Any gitsheets repository with a `resources` sheet and a `providers` sheet that follow the contracts works. Set `PHLASK_DATA_UPSTREAM` to its URL or path. The `resources` sheet also needs a `[gitsheet.geometry]` table in its config that names `latitude` and `longitude`, so the API can return map points.
+Any gitsheets repository with a `resources` sheet and a `providers` sheet that follow the contracts works. Set `PHLASK_DATA_UPSTREAM` to its URL or path. Its `resources` sheet must implement the contract version that marks `latitude` and `longitude` for gitsheets (see [How it works](#how-it-works)), so the static export can make map points. For now its config also needs a `[gitsheet.geometry]` table that names `latitude` and `longitude`, so the dev server's API can return map points.
 
 ### Sample data
 
@@ -104,10 +104,16 @@ It writes plain files:
 | File | What it holds |
 | --- | --- |
 | `data/current.json` | The data's name, branch and commit. The stamp on the map shows them, and says "sample data" when it is. |
-| `data/commits/<commit>/resources.json` | Every place at that commit: a JSON array of the records, in path order |
-| `data/commits/<commit>/providers.json` | Every provider at that commit, the same way |
+| `data/commits/<commit>/resources.geojson` | Every place at that commit, as gitsheets' own GeoJSON: byte for byte what `gitsheets query resources --format=geojson --ref <commit>` prints |
+| `data/commits/<commit>/providers.json` | Every provider at that commit: a JSON array of the records, in path order |
 
-The app built this way (`vite build --mode static`) reads these files instead of the API, and makes each place's map point from its latitude and longitude by the same rule the API uses. Only [`src/lib/data.ts`](src/lib/data.ts) knows which source it reads; the rest of the app gets the same data either way, and a test checks that both give the same result. The same app commit and data commit always give the same files.
+The places file is a GeoJSON `FeatureCollection` with one feature per record, one per line. Each feature's `id` is the record's path (`water/1176`), its `properties` are the whole record, and its `geometry` is the point gitsheets made from the record's latitude and longitude, or `null` when the record has none it can use. The export streams it to the file as gitsheets writes it. GitHub Pages serves `.geojson` files as `application/geo+json` and compresses them, as it does `.json`.
+
+gitsheets knows where a place's point is because the resources contract ([`contracts/phlask.me/resources/v1.json`](contracts/phlask.me/resources/v1.json)) marks the two fields: `"x-gitsheets-role": "latitude"` on `latitude` and `"x-gitsheets-role": "longitude"` on `longitude`. The marks are annotations: they never make a record valid or invalid. The ranges that keep coordinates on the globe are the fields' ordinary `minimum` and `maximum`. The data repository has the marks once it adopts this version of the contract.
+
+The data API that the dev server runs (`gitsheets-api` 2.18.0-rc.1) does not read those marks yet. It still needs its own `[gitsheet.geometry]` table in the resources sheet's config to answer `format=geojson`, so the sample data keeps that table, and so must the data repository for now. gitsheets itself ignores the table. It goes away when `gitsheets-api` reads the point from gitsheets.
+
+The app built this way (`vite build --mode static`) reads these files instead of the API. It takes each place's point and path from the GeoJSON features, just as it does from the API's GeoJSON. The app makes no points of its own. Only [`src/lib/data.ts`](src/lib/data.ts) knows which source it reads; the rest of the app gets the same data either way, and a test checks that both give the same result. The same app commit and data commit always give the same files.
 
 **The static site publishes the whole of each record** in the data commit it is built from: every field, including the places the map hides and those marked closed. Anyone can download the files. Build it from real data only when that data may be public.
 
@@ -160,7 +166,7 @@ The workflow uses the key only to copy the data, with plain git, before it insta
 
 - Unit tests for the labels, the filters and the settings.
 - An integration test that builds a sample data repository, starts the app's own dev server config and reads through the API client, as the map does. It also checks that `data:pull` brings in new data and that a copy bound to another branch serves that branch.
-- An integration test that builds the static site from the sample data and checks its files and its data stamp, and that the app reads the same places from the files as from the API.
+- An integration test that builds the static site from the sample data and checks its files, its data stamp, and that the places file is exactly what `gitsheets query resources --format=geojson` prints. It also checks that the app reads the same places from the files as from the API.
 - Two browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`. They check the map draws the expected number of places, and the static one also checks the legend, a link to a place after a hard reload, and that nothing asks for the data API. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap.
 
 Tests keep their data under `.data/test` and never touch your copy of the data.
