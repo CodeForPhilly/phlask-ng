@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Start the app from a fresh clone or worktree: install the tools and packages
+# that are missing, then run the dev server. The dev server sets up this
+# checkout's own copy of the data (see README: Data). Arguments go to Vite,
+# for example: bin/dev --port 5200
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if command -v asdf >/dev/null 2>&1; then
+  asdf install >&2 || echo "asdf install did not finish; going on with the tools on PATH" >&2
+fi
+bun install --frozen-lockfile >&2
+exec bun run dev "$@"
