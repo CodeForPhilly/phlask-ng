@@ -97,15 +97,17 @@ Then open <http://127.0.0.1:4173/phlask-ng/>.
 
 ### How it works
 
-The app normally reads its data through `gitsheets-api`, a server. The static build runs that API once, inside the build script, for one commit of the data. It asks the API what the app would ask and writes the answers as files:
+The static build reads the data commit itself, with the [gitsheets](https://github.com/JarvusInnovations/gitsheets) library: the same calls the `gitsheets` command line makes for `gitsheets head` and `gitsheets query --ref <commit>`. It takes the branch's tip once, as a commit id, and reads both sheets at that commit, so the files always agree with each other. No API server runs: the export needs records, not HTTP. `gitsheets-api` is only for the dev server.
+
+It writes plain files:
 
 | File | What it holds |
 | --- | --- |
 | `data/current.json` | The data's name, branch and commit. The stamp on the map shows them, and says "sample data" when it is. |
-| `data/commits/<commit>/resources.json` | Every place at that commit, as the API's GeoJSON |
-| `data/commits/<commit>/providers.json` | Every provider at that commit |
+| `data/commits/<commit>/resources.json` | Every place at that commit: a JSON array of the records, in path order |
+| `data/commits/<commit>/providers.json` | Every provider at that commit, the same way |
 
-The app built this way (`vite build --mode static`) reads these files instead of the API. Only [`src/lib/data.ts`](src/lib/data.ts) knows which; the rest of the app is the same. The same app commit and data commit always give the same files.
+The app built this way (`vite build --mode static`) reads these files instead of the API, and makes each place's map point from its latitude and longitude by the same rule the API uses. Only [`src/lib/data.ts`](src/lib/data.ts) knows which source it reads; the rest of the app gets the same data either way, and a test checks that both give the same result. The same app commit and data commit always give the same files.
 
 **The static site publishes the whole of each record** in the data commit it is built from: every field, including the places the map hides and those marked closed. Anyone can download the files. Build it from real data only when that data may be public.
 
@@ -158,7 +160,7 @@ The workflow uses the key only to copy the data, with plain git, before it insta
 
 - Unit tests for the labels, the filters and the settings.
 - An integration test that builds a sample data repository, starts the app's own dev server config and reads through the API client, as the map does. It also checks that `data:pull` brings in new data and that a copy bound to another branch serves that branch.
-- An integration test that builds the static site from the sample data and checks its files, its data stamp, and that the app reads them back.
+- An integration test that builds the static site from the sample data and checks its files and its data stamp, and that the app reads the same places from the files as from the API.
 - Two browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`. They check the map draws the expected number of places, and the static one also checks the legend, a link to a place after a hard reload, and that nothing asks for the data API. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap.
 
 Tests keep their data under `.data/test` and never touch your copy of the data.
@@ -174,7 +176,7 @@ server/                 runs in Node or Bun, not the browser
   settings.ts           reads the data settings
   data-repo.ts          makes and updates this checkout's data copy
   sample-data.ts        the invented sample data
-  static-export.ts      builds the static site
+  static-export.ts      builds the static site, reading the data with gitsheets
   static-server.ts      serves it as GitHub Pages does
 scripts/
   data.ts               the data:* commands
