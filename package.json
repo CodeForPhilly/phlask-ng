@@ -12,6 +12,9 @@
     "format": "oxfmt src server scripts test vite.config.ts",
     "format:check": "oxfmt --check src server scripts test vite.config.ts",
     "types:generate": "bun scripts/generate-types.ts",
+    "data:pull": "bun scripts/data.ts pull",
+    "data:status": "bun scripts/data.ts status",
+    "data:sample": "bun scripts/data.ts sample",
     "test": "bun test"
   },
   "dependencies": {
