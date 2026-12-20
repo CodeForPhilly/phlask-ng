@@ -96,6 +96,22 @@ describe("the static export of the sample data", () => {
     expect(code).not.toContain("/v0/health");
   });
 
+  test("the app holds no suggestion form, review screens or write calls, only the note", () => {
+    const code = result.files
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => readFileSync(path.join(outDir, file), "utf8"))
+      .join("\n");
+    for (const write of [
+      "/v0/submissions",
+      "/v0/records",
+      "Send for review",
+      "Message for the record",
+    ]) {
+      expect(code).not.toContain(write);
+    }
+    expect(code).toContain("Suggestions are not available on this static preview.");
+  });
+
   test("the stamp names the sample data, its branch and commit", () => {
     expect(readJson<StaticCurrent>(CURRENT_FILE)).toEqual({
       source: "sample data",
