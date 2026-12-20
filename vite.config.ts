@@ -39,6 +39,10 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     plugins,
+    build: {
+      // MapLibre GL alone is about 1 MB minified.
+      chunkSizeWarningLimit: 1600,
+    },
     define: {
       "import.meta.env.VITE_PHLASK_DATA_SOURCE": JSON.stringify(dataSource),
     },

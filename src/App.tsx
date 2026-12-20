@@ -1,9 +1,11 @@
-import { Route, Routes } from "react-router";
+import { Navigate, Route, Routes } from "react-router";
+import { MapPage } from "@/pages/MapPage.tsx";
 
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<main className="p-4">phlask-ng</main>} />
+      <Route index element={<MapPage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
