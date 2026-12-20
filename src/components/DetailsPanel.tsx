@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import { type Provider } from "@/lib/contracts.gen.ts";
-import { type Place } from "@/lib/data.ts";
+import { type Place } from "@/lib/places.ts";
 import {
   bathroomTagLabels,
   displayName,

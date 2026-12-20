@@ -12,7 +12,7 @@ import { DataRepoError, ensureDataRepo, pullDataRepo } from "../server/data-repo
 import { SAMPLE_RESOURCES, buildSampleRepo } from "../server/sample-data.ts";
 import { readDataSettings } from "../server/settings.ts";
 import { API_PREFIX } from "../src/lib/config.ts";
-import { loadMapData } from "../src/lib/data.ts";
+import { loadApiData } from "../src/lib/apiData.ts";
 import { DEFAULT_FILTERS, isShown } from "../src/lib/filters.ts";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
@@ -91,7 +91,7 @@ describe("the data API, mounted as the app mounts it", () => {
 
   test("the map's loader reads every place and provider at one commit", async () => {
     const client = createClient({ baseUrl: apiUrl });
-    const data = await loadMapData(undefined, client);
+    const data = await loadApiData(client);
     expect(data.branch).toBe("main");
     expect(data.commit).toMatch(/^[0-9a-f]{40}$/u);
     expect(data.places).toHaveLength(SAMPLE_RESOURCES.length);
@@ -128,7 +128,7 @@ describe("the data API, mounted as the app mounts it", () => {
     expect(result.before).toBe(before);
     expect(result.repo.commit).not.toBe(before);
 
-    const data = await loadMapData(undefined, createClient({ baseUrl: apiUrl }));
+    const data = await loadApiData(createClient({ baseUrl: apiUrl }));
     expect(data.commit).toBe(result.repo.commit);
     expect(data.places.map((place) => place.path)).toContain("water/901");
   });
@@ -142,11 +142,11 @@ describe("every checkout has its own data", () => {
       PHLASK_DATA_REF: "review",
       PHLASK_DATA_DIR: path.join(scratch, "checkout-b"),
     });
-    const data = await loadMapData(undefined, createClient({ baseUrl: apiUrl }));
+    const data = await loadApiData(createClient({ baseUrl: apiUrl }));
     expect(data.branch).toBe("review");
     expect(data.places.map((place) => place.path)).toContain("water/902");
 
-    const main = await loadMapData(undefined, createClient({ baseUrl: mainApiUrl }));
+    const main = await loadApiData(createClient({ baseUrl: mainApiUrl }));
     expect(main.branch).toBe("main");
     expect(main.commit).not.toBe(data.commit);
     expect(main.places.map((place) => place.path)).not.toContain("water/902");
