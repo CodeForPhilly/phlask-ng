@@ -12,6 +12,12 @@ import { type Provider, type Resource } from "../src/lib/contracts.gen.ts";
 
 const AUTHOR = { name: "phlask-ng sample data", email: "sample-data@noreply.invalid" };
 
+// gitsheets finds a place's point from the resources contract, which marks
+// `latitude` and `longitude` with `x-gitsheets-role`. The `[gitsheet.geometry]`
+// table below is the data API's own, older way to say the same: the dev
+// server's gitsheets-api 2.18.0-rc.1 still needs it to answer
+// `format=geojson`. gitsheets itself ignores the table. It goes when
+// gitsheets-api reads the core's geometry.
 const RESOURCES_CONFIG = `# Places on the PHLASK map. Grouped by type for browsing; the id alone is unique.
 [gitsheet]
 root = 'resources'
@@ -238,7 +244,8 @@ export async function buildSampleRepo(
       tx.writeFile(".gitsheets/resources.toml", RESOURCES_CONFIG);
       tx.writeFile(".gitsheets/providers.toml", PROVIDERS_CONFIG);
       for (const name of CONTRACTS) {
-        // Vendored as `gitsheets contracts adopt` does: the contract in canonical TOML.
+        // Vendored as `gitsheets contracts adopt` does: the contract in canonical
+        // TOML, geometry marks included.
         const document = JSON.parse(
           readFileSync(path.join(projectRoot, "contracts", `${name}.json`), "utf8"),
         ) as Record<string, unknown>;

@@ -15,8 +15,8 @@
     "city": { "type": "string", "minLength": 1 },
     "state": { "type": "string", "minLength": 1, "description": "Free text in the source: both abbreviations and full names." },
     "zipCode": { "type": "string", "minLength": 1 },
-    "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
-    "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+    "latitude": { "type": "number", "minimum": -90, "maximum": 90, "x-gitsheets-role": "latitude" },
+    "longitude": { "type": "number", "minimum": -180, "maximum": 180, "x-gitsheets-role": "longitude" },
     "gpId": { "type": "string", "minLength": 1, "description": "Google Places id." },
     "status": { "type": "string", "enum": ["HIDDEN", "NONOPERATIONAL", "OPERATIONAL"] },
     "providers": {
