@@ -1,0 +1,13 @@
+# Specs
+
+What should be true of phlask-ng. A spec changes before the code does: a change of behavior starts as a change here, and the code is then brought to match it. Work in flight is a plan in [`plans/`](../plans/).
+
+The first features (the map, the data copy, the static demo) were built before this folder existed; the [README](../README.md) describes them. New features start here.
+
+| Spec | What it covers |
+| --- | --- |
+| [behaviors/suggestions.md](behaviors/suggestions.md) | Suggesting a place or a correction, reviewing it, who may do what, the data's policy, spam, the static site |
+| [screens/suggest.md](screens/suggest.md) | The suggestion form on the map |
+| [screens/review.md](screens/review.md) | The review screens for maintainers |
+
+The record shape is not specified here: it is the JSON Schema contract in [`contracts/`](../contracts/), and the data API (`gitsheets-api`) is specified in its own repository.
