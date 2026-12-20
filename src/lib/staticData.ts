@@ -3,17 +3,16 @@
 //
 //   data/current.json                       which data the site shows:
 //                                           { source, branch, commit }
-//   data/commits/<commit>/resources.json    the resources sheet, as the API's
-//                                           GeoJSON FeatureCollection
-//   data/commits/<commit>/providers.json    the providers sheet, a JSON array
-//                                           of the records
+//   data/commits/<commit>/resources.json    every resources record, whole,
+//                                           as a JSON array in path order
+//   data/commits/<commit>/providers.json    every providers record, likewise
 //
-// The API answers these with query strings (`?format=geojson&ref=<commit>`),
-// which a file host cannot, so the files have this small layout of their own.
+// The files hold plain records; the map's points are made from each record's
+// latitude and longitude here, by the same rule the data API uses.
 // `current.json` changes with every deploy; the files under a commit never do.
 
-import { type Provider } from "./contracts.gen.ts";
-import { type MapData, type SheetData, toMapData } from "./places.ts";
+import { type Provider, type Resource } from "./contracts.gen.ts";
+import { type MapData, placePath, pointOf } from "./places.ts";
 
 export const STATIC_DATA_DIR = "data";
 export const CURRENT_FILE = `${STATIC_DATA_DIR}/current.json`;
@@ -34,12 +33,6 @@ export interface StaticCurrent {
   branch: string | null;
   /** The commit the export read, in full. */
   commit: string;
-}
-
-/** `data/commits/<commit>/resources.json` */
-export interface StaticResources {
-  type: "FeatureCollection";
-  features: SheetData["resources"];
 }
 
 async function getJson<T>(url: string, init: RequestInit, fetchFn: typeof fetch): Promise<T> {
@@ -64,16 +57,18 @@ export async function loadStaticData(
     fetchFn,
   );
   const [resources, providers] = await Promise.all([
-    getJson<StaticResources>(`${baseUrl}${resourcesFile(current.commit)}`, { signal }, fetchFn),
+    getJson<Resource[]>(`${baseUrl}${resourcesFile(current.commit)}`, { signal }, fetchFn),
     getJson<Provider[]>(`${baseUrl}${providersFile(current.commit)}`, { signal }, fetchFn),
   ]);
-  return toMapData(
-    {
-      branch: current.branch,
-      commit: current.commit,
-      resources: resources.features,
-      providers,
-    },
-    current.source,
-  );
+  return {
+    source: current.source,
+    branch: current.branch,
+    commit: current.commit,
+    places: resources.map((resource) => ({
+      path: placePath(resource),
+      resource,
+      coordinates: pointOf(resource),
+    })),
+    providers: new Map(providers.map((provider) => [provider.slug, provider])),
+  };
 }

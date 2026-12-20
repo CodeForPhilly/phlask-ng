@@ -1,25 +1,24 @@
 // Builds the static site: the app in static mode plus the data files it
 // reads, for one commit of the data. GitHub Pages serves files only, so the
-// data API runs here, once, in this process: the export mounts gitsheets-api
-// over this checkout's data clone, asks it what the app would ask, and writes
-// the answers as files (layout: src/lib/staticData.ts). Records are written
-// whole, as the API returns them: the site publishes every field of every
-// record, hidden and closed places included, at that commit.
+// export reads that commit here with the gitsheets library, the same calls
+// the gitsheets CLI makes (`git sheet head`, `git sheet query --ref`), and
+// writes each sheet's records whole, as plain JSON (layout:
+// src/lib/staticData.ts). No API server is involved: the export needs records,
+// not HTTP. The site publishes every field of every record, hidden and closed
+// places included, at that commit.
 //
 // The same app commit and data commit give the same files.
 
 import { readdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import Fastify from "fastify";
-import { gitsheetsApi, localBackend } from "gitsheets-api";
-import { type Client, createClient } from "gitsheets-api/client";
+import { openRepo } from "gitsheets";
 import { build } from "vite";
-import { readApiData } from "../src/lib/apiData.ts";
+import { type Provider, type Resource } from "../src/lib/contracts.gen.ts";
+import { placePath } from "../src/lib/places.ts";
 import {
   CURRENT_FILE,
   type StaticCurrent,
-  type StaticResources,
   providersFile,
   resourcesFile,
 } from "../src/lib/staticData.ts";
@@ -79,40 +78,52 @@ export function checkOutDir(outDir: string, projectRoot: string): void {
   }
 }
 
-/** A `fetch` that sends each request to the Fastify instance in this process: no port, no network. */
-function injectFetch(app: ReturnType<typeof Fastify>): typeof fetch {
-  const handler = async (input: string | URL | Request): Promise<Response> => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const reply = await app.inject({ method: "GET", url: `${url.pathname}${url.search}` });
-    const headers = new Headers();
-    for (const [name, value] of Object.entries(reply.headers)) {
-      if (value !== undefined) {
-        headers.set(name, Array.isArray(value) ? value.join(", ") : String(value));
-      }
-    }
-    return new Response(reply.statusCode === 304 ? null : reply.rawPayload, {
-      status: reply.statusCode,
-      headers,
-    });
-  };
-  return handler as typeof fetch;
+/** By code point, as the data API orders records by path. */
+function byPath(a: { path: string }, b: { path: string }): number {
+  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 }
 
-/** Runs `read` against gitsheets-api mounted over `repo` in this process. */
-async function withApi<T>(repo: DataRepo, read: (client: Client) => Promise<T>): Promise<T> {
-  const app = Fastify();
-  await app.register(gitsheetsApi, {
-    prefix: "/api",
-    backend: localBackend({ gitDir: repo.gitDir, branch: repo.ref, submodule: null }),
-  });
-  await app.ready();
-  try {
-    return await read(
-      createClient({ baseUrl: "http://export.invalid/api", fetch: injectFetch(app) }),
-    );
-  } finally {
-    await app.close();
+/**
+ * Every record of `name` at `commit`, whole, in path order. The sheet is
+ * opened pinned to the commit id, so every read sees that one tree, however
+ * the branch moves meanwhile.
+ */
+async function readSheet<T>(
+  repo: Awaited<ReturnType<typeof openRepo>>,
+  name: string,
+  commit: string,
+): Promise<{ path: string; record: T }[]> {
+  const sheet = await repo.openSheet(name, { ref: commit });
+  const records = await sheet.queryAll();
+  const withPaths = await Promise.all(
+    records.map(async (record) => ({
+      path: await sheet.pathForRecord(record),
+      record: record as T,
+    })),
+  );
+  return withPaths.toSorted(byPath);
+}
+
+/** Both sheets at the clone's branch tip, read once as a commit id. */
+async function readData(data: DataRepo): Promise<{ resources: Resource[]; providers: Provider[] }> {
+  const repo = await openRepo({ gitDir: data.gitDir, branch: data.ref });
+  const [resources, providers] = await Promise.all([
+    readSheet<Resource>(repo, "resources", data.commit),
+    readSheet<Provider>(repo, "providers", data.commit),
+  ]);
+  // The app finds a place by `<type>/<id>`; refuse data whose paths are made otherwise.
+  for (const { path: recordPath, record } of resources) {
+    if (recordPath !== placePath(record)) {
+      throw new ExportError(
+        `A resources record is stored at ${recordPath}, not ${placePath(record)}. The app keys ` +
+          "places by <type>/<id>: update placePath in src/lib/places.ts to match the sheet's path template.",
+      );
+    }
   }
+  return {
+    resources: resources.map(({ record }) => record),
+    providers: providers.map(({ record }) => record),
+  };
 }
 
 function listFiles(dir: string, prefix = ""): string[] {
@@ -151,19 +162,13 @@ export async function exportStaticSite(options: ExportOptions): Promise<ExportRe
     build: { outDir, emptyOutDir: true },
   });
 
-  log("Reading the data through gitsheets-api …");
-  const data = await withApi(repo, (client) => readApiData(client));
-  if (data.commit !== repo.commit) {
-    throw new ExportError(
-      `The data API read ${data.commit.slice(0, 7)}, not ${repo.commit.slice(0, 7)}: the data clone changed during the export. Run it again.`,
-    );
-  }
+  log(`Reading ${repo.commit.slice(0, 7)} with gitsheets …`);
+  const data = await readData(repo);
 
-  const current: StaticCurrent = { source, branch: data.branch, commit: data.commit };
-  const resources: StaticResources = { type: "FeatureCollection", features: data.resources };
+  const current: StaticCurrent = { source, branch: repo.ref, commit: repo.commit };
   await writeJson(outDir, CURRENT_FILE, current);
-  await writeJson(outDir, resourcesFile(data.commit), resources);
-  await writeJson(outDir, providersFile(data.commit), data.providers);
+  await writeJson(outDir, resourcesFile(repo.commit), data.resources);
+  await writeJson(outDir, providersFile(repo.commit), data.providers);
 
   return {
     outDir,

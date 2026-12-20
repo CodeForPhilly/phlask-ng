@@ -1,21 +1,8 @@
 // The places as the app holds them, whichever way they were read: from the
 // data API (`apiData.ts`) or from the static site's files (`staticData.ts`).
-// Both read the same thing, one commit's records as the API returns them.
+// Both read whole records at one commit and hand the map the same MapData.
 
-import { type FeatureCollection } from "gitsheets-api/client";
 import { type Provider, type Resource } from "./contracts.gen.ts";
-
-/** One commit's records: what both data sources return. */
-export interface SheetData {
-  /** The data branch. */
-  branch: string | null;
-  /** The commit everything was read at. */
-  commit: string;
-  /** The `resources` sheet as the API's GeoJSON: each feature's id is the record path. */
-  resources: FeatureCollection<Resource>["features"];
-  /** The `providers` sheet's records. */
-  providers: Provider[];
-}
 
 export interface Place {
   /** The record's path in its sheet, such as `water/1176`: its id in the API and in URLs. */
@@ -33,19 +20,40 @@ export interface MapData {
   /** The commit everything was read at. */
   commit: string;
   places: Place[];
+  /** By key (slug). */
   providers: ReadonlyMap<string, Provider>;
 }
 
-export function toMapData(data: SheetData, source: string): MapData {
-  return {
-    source,
-    branch: data.branch,
-    commit: data.commit,
-    places: data.resources.map((feature) => ({
-      path: feature.id,
-      resource: feature.properties,
-      coordinates: feature.geometry?.coordinates ?? null,
-    })),
-    providers: new Map(data.providers.map((provider) => [provider.slug, provider])),
-  };
+/**
+ * A place's point, by the data API's own rule for GeoJSON: both fields hold
+ * numbers, latitude in [-90, 90] and longitude in [-180, 180]. Otherwise
+ * `null`: the record is kept but has no point on the map.
+ */
+export function pointOf(record: {
+  latitude?: unknown;
+  longitude?: unknown;
+}): [number, number] | null {
+  const { latitude, longitude } = record;
+  if (
+    typeof latitude !== "number" ||
+    typeof longitude !== "number" ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return null;
+  }
+  return [longitude, latitude];
+}
+
+/**
+ * A resource's path in its sheet, as the sheet's path template renders it:
+ * `<type in lower case>/<id>`. The static export checks every record against
+ * the template, so the two cannot drift apart unnoticed.
+ */
+export function placePath(resource: Pick<Resource, "resourceType" | "id">): string {
+  return `${resource.resourceType.toLowerCase()}/${resource.id}`;
 }

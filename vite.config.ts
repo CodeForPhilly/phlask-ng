@@ -1,7 +1,6 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { gitsheetsApiVite } from "gitsheets-api/vite";
 import { type PluginOption, defineConfig, loadEnv } from "vite";
 import { DataRepoError, ensureDataRepo } from "./server/data-repo.ts";
 import { SettingsError, describeUpstream, readDataSettings } from "./server/settings.ts";
@@ -31,6 +30,8 @@ export default defineConfig(async ({ command, mode }) => {
           "Using invented sample records. Set PHLASK_DATA_UPSTREAM in .env to use real data.",
         );
       }
+      // Loaded only here, so a build (static or not) never loads the API server.
+      const { gitsheetsApiVite } = await import("gitsheets-api/vite");
       plugins.push(gitsheetsApiVite({ prefix: API_PREFIX, gitDir: repo.gitDir, branch: repo.ref }));
     } catch (error) {
       if (error instanceof DataRepoError || error instanceof SettingsError) {

@@ -1,6 +1,7 @@
 // Runs the static export on the invented sample data and checks what it
 // wrote: the file set, the data stamp, whole records (hidden and closed places
-// included), and that the app's static reader reads them back.
+// included), and that the app reads from the files the same MapData it reads
+// from the data API.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -15,15 +16,16 @@ import {
   exportStaticSite,
   normalizeBase,
 } from "../server/static-export.ts";
-import { type Provider } from "../src/lib/contracts.gen.ts";
+import { loadApiData } from "../src/lib/apiData.ts";
+import { type Provider, type Resource } from "../src/lib/contracts.gen.ts";
 import {
   CURRENT_FILE,
   type StaticCurrent,
-  type StaticResources,
   loadStaticData,
   providersFile,
   resourcesFile,
 } from "../src/lib/staticData.ts";
+import { withApi } from "./support/injectApi.ts";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 mkdirSync(path.join(projectRoot, ".data/test"), { recursive: true });
@@ -35,6 +37,17 @@ let result: ExportResult;
 
 const readJson = <T>(file: string): T =>
   JSON.parse(readFileSync(path.join(outDir, file), "utf8")) as T;
+
+/** A fetch that answers the site's paths from the output folder. */
+const fromDisk = (async (input: string | URL | Request) => {
+  const url = new URL(String(input));
+  const file = path.join(outDir, url.pathname.replace(/^\/phlask-ng\//u, ""));
+  try {
+    return new Response(readFileSync(file));
+  } catch {
+    return new Response("Not found", { status: 404 });
+  }
+}) as typeof fetch;
 
 beforeAll(async () => {
   // No upstream: the export builds and reads the sample repository, as the dev server does.
@@ -88,12 +101,15 @@ describe("the static export of the sample data", () => {
     expect(result.sample).toBe(true);
   });
 
-  test("every record is written whole, hidden and closed ones included", () => {
-    const { features } = readJson<StaticResources>(resourcesFile(result.current.commit));
-    expect(features.map((feature) => feature.id).toSorted()).toEqual(
+  test("every record is written whole, as a plain array in path order, hidden and closed ones included", () => {
+    const records = readJson<Resource[]>(resourcesFile(result.current.commit));
+    const paths = records.map((r) => `${r.resourceType.toLowerCase()}/${r.id}`);
+    expect(paths).toEqual(paths.toSorted());
+    expect(paths.toSorted()).toEqual(
       SAMPLE_RESOURCES.map((r) => `${r.resourceType.toLowerCase()}/${r.id}`).toSorted(),
     );
-    const byId = new Map(features.map((feature) => [feature.id, feature.properties]));
+    expect(Object.keys(records[0] ?? {})).not.toContain("type");
+    const byId = new Map(records.map((record, index) => [paths[index], record]));
     expect(byId.get("food/203")?.status).toBe("HIDDEN");
     expect(byId.get("water/103")?.status).toBe("NONOPERATIONAL");
     const pantry = byId.get("food/201");
@@ -111,22 +127,25 @@ describe("the static export of the sample data", () => {
   });
 
   test("the app's static reader reads the files back", async () => {
-    // A fetch that answers the site's paths from the output folder.
-    const fromDisk = (async (input: string | URL | Request) => {
-      const url = new URL(String(input));
-      const file = path.join(outDir, url.pathname.replace(/^\/phlask-ng\//u, ""));
-      try {
-        return new Response(readFileSync(file));
-      } catch {
-        return new Response("Not found", { status: 404 });
-      }
-    }) as typeof fetch;
     const data = await loadStaticData("http://pages.invalid/phlask-ng/", undefined, fromDisk);
     expect(data.source).toBe("sample data");
     expect(data.commit).toBe(result.current.commit);
     expect(data.places).toHaveLength(SAMPLE_RESOURCES.length);
     expect(data.places.every((place) => place.coordinates !== null)).toBe(true);
     expect(data.providers.get("example-food-network")?.name).toBe("Example Food Network");
+  });
+
+  test("API mode and static mode give the app the same MapData, in the same order", async () => {
+    const settings = sampleSettings();
+    const fromApi = await withApi({ gitDir: settings.gitDir, branch: settings.ref }, (client) =>
+      loadApiData(client, { source: "sample data" }),
+    );
+    const fromFiles = await loadStaticData("http://pages.invalid/phlask-ng/", undefined, fromDisk);
+    expect(fromFiles.commit).toBe(fromApi.commit);
+    expect(fromFiles.places.map((place) => place.path)).toEqual(
+      fromApi.places.map((place) => place.path),
+    );
+    expect(fromFiles).toEqual(fromApi);
   });
 
   test("the same app and data commits give the same files", async () => {
