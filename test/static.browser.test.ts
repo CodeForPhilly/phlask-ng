@@ -120,14 +120,23 @@ test(
   60_000,
 );
 
-test("every request stayed under the base path, and none went to an /api path", () => {
-  const { page: p } = page();
-  const served = server?.requests ?? [];
-  expect(served.length).toBeGreaterThan(0);
-  expect(served.filter((request) => !request.startsWith(BASE))).toEqual([]);
-  const apiRequests = [...served, ...p.requests].filter((request) =>
-    /^(?:https?:\/\/[^/]+)?(?:\/[^/?]+)*\/api(?:[/?]|$)/u.test(request),
-  );
+// Checked against the requests the page itself made (Chrome's own log, workers included),
+// not against everything the server received: any program on the machine can connect to
+// a new local port. On one developer host a port-watching service sent `GET /` to each new
+// listener a few seconds after it opened, which failed this test about one run in four.
+test("the app asked only for files under the base path, and for nothing at an /api path", () => {
+  const { page: p, url } = page();
+  const origin = new URL(url).origin;
+  const fromPage = p.requests
+    .filter((request) => /^https?:/u.test(request))
+    .map((request) => new URL(request));
+  const local = fromPage
+    .filter((request) => request.origin === origin)
+    .map((request) => `${request.pathname}${request.search}`);
+  expect(local).toContain(`${BASE}data/current.json`);
+  expect(local.filter((request) => !request.startsWith(BASE))).toEqual([]);
+  const apiRequests = fromPage
+    .filter((request) => /\/api(?:\/|$)/u.test(request.pathname))
+    .map((request) => request.href);
   expect(apiRequests).toEqual([]);
-  expect(served).toContain(`${BASE}data/current.json`);
 });
