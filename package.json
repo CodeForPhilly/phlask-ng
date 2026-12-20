@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:static": "tsc -b && bun scripts/export-static.ts",
+    "export:static": "bun scripts/export-static.ts",
     "preview": "vite preview",
+    "preview:static": "bun scripts/serve-static.ts",
     "typecheck": "tsc -b",
     "lint": "oxlint src server scripts test vite.config.ts",
     "format": "oxfmt src server scripts test vite.config.ts",
