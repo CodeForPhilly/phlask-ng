@@ -39,6 +39,10 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     plugins,
+    server: {
+      // The data clone changes under .data (a pull, later a write); it is not source.
+      watch: { ignored: ["**/.data/**"] },
+    },
     build: {
       // MapLibre GL alone is about 1 MB minified.
       chunkSizeWarningLimit: 1600,
