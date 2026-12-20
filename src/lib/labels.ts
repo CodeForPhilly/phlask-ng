@@ -171,3 +171,72 @@ export function formatHours(hours: Hours[]): string[] {
   }
   return [...byDay].map(([day, spans]) => `${DAY_NAMES[day] ?? `Day ${day}`}: ${spans.join(", ")}`);
 }
+
+/**
+ * What each field of a resource is called, by its path in the record with dots
+ * (`water.dispenserType`). The suggestion form and the review screen use them.
+ */
+export const fieldLabels: Readonly<Record<string, string>> = {
+  id: "Record id",
+  resourceType: "Type of place",
+  name: "Name",
+  description: "About this place",
+  guidelines: "Guidelines",
+  address: "Street address",
+  city: "City",
+  state: "State",
+  zipCode: "ZIP code",
+  latitude: "Latitude",
+  longitude: "Longitude",
+  gpId: "Google Places id",
+  status: "Is it working?",
+  providers: "Listed by",
+  entryType: "Who can use it",
+  version: "Version",
+  dateCreated: "Added",
+  lastModified: "Last changed",
+  "source.type": "Where the listing came from",
+  "source.url": "Source web page",
+  "source.logoUrl": "Source logo",
+  "source.scheduleId": "Source schedule id",
+  "verification.verified": "Checked",
+  "verification.lastModified": "Checked on",
+  "verification.verifier": "Checked by",
+  hours: "Hours",
+  images: "Photos",
+  "water.dispenserType": "Kind of tap",
+  "water.tags": "Features",
+  "food.foodType": "Food",
+  "food.distributionType": "How to get it",
+  "food.organizationName": "Organization's name",
+  "food.organizationUrl": "Organization's website",
+  "food.organizationType": "Kind of organization",
+  "food.tags": "Notes",
+  "forage.forageType": "What grows here",
+  "forage.tags": "Notes",
+  "bathroom.tags": "Features",
+};
+
+/** The label table for each enumerated field, by the same dotted path. */
+export const optionLabels: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  resourceType: placeNouns,
+  status: statusLabels,
+  entryType: entryTypeLabels,
+  "source.type": sourceTypeLabels,
+  "water.dispenserType": waterDispenserLabels,
+  "water.tags": waterTagLabels,
+  "food.foodType": foodTypeLabels,
+  "food.distributionType": foodDistributionLabels,
+  "food.organizationType": foodOrganizationLabels,
+  "forage.forageType": forageTypeLabels,
+  "bathroom.tags": bathroomTagLabels,
+};
+
+/** A field's label: from `fieldLabels`, or its last name made readable. */
+export function fieldLabel(key: string): string {
+  if (Object.hasOwn(fieldLabels, key)) {
+    return fieldLabels[key];
+  }
+  const last = key.split(".").at(-1) ?? key;
+  return humanize(last.replaceAll(/([a-z])([A-Z])/gu, "$1_$2"));
+}
