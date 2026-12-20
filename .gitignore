@@ -1,0 +1,23 @@
+# Dependencies and builds
+node_modules
+dist
+dist-ssr
+*.local
+
+# Settings: copy .env.example to .env
+.env
+
+# This checkout's own data clone (see README: Data)
+.data
+
+# Logs
+logs
+*.log
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.sw?

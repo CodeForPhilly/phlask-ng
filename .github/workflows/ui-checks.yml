@@ -1,0 +1,71 @@
+name: UI Checks
+
+# The app is one package at the repository root. Lint, format, type-check,
+# test and build in one job. The tests run on invented sample data that they
+# build themselves: no secrets, no access to the real data. The browser test
+# uses the runner's Google Chrome and fetches the public basemap.
+on:
+  pull_request:
+    paths:
+      - 'bin/**'
+      - 'contracts/**'
+      - 'public/**'
+      - 'scripts/**'
+      - 'server/**'
+      - 'src/**'
+      - 'test/**'
+      - '.oxlintrc.json'
+      - '.tool-versions'
+      - 'bun.lock'
+      - 'index.html'
+      - 'package.json'
+      - 'tsconfig*.json'
+      - 'vite.config.ts'
+      - '.github/actions/setup-asdf/**'
+      - '.github/workflows/ui-checks.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'bin/**'
+      - 'contracts/**'
+      - 'public/**'
+      - 'scripts/**'
+      - 'server/**'
+      - 'src/**'
+      - 'test/**'
+      - '.oxlintrc.json'
+      - '.tool-versions'
+      - 'bun.lock'
+      - 'index.html'
+      - 'package.json'
+      - 'tsconfig*.json'
+      - 'vite.config.ts'
+      - '.github/actions/setup-asdf/**'
+      - '.github/workflows/ui-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, format, type-check, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-asdf
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Lint
+        run: bun run lint
+      - name: Check formatting
+        run: bun run format:check
+      - name: Type check
+        run: bun run typecheck
+      - name: Test
+        run: bun run test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      # `vite build` resolves the full asset/import graph (CSS, images, the
+      # MapLibre worker) that `tsc -b` never sees.
+      - name: Build
+        run: bun run build
