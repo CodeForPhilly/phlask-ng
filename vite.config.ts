@@ -1,13 +1,55 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { gitsheetsApiVite } from "gitsheets-api/vite";
+import { type PluginOption, defineConfig, loadEnv } from "vite";
+import { DataRepoError, ensureDataRepo } from "./server/data-repo.ts";
+import { SettingsError, describeUpstream, readDataSettings } from "./server/settings.ts";
+import { API_PREFIX } from "./src/lib/config.ts";
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "./src"),
+const projectRoot = process.cwd();
+
+export default defineConfig(async ({ command, mode }) => {
+  const plugins: PluginOption[] = [react(), tailwindcss()];
+  let dataSource = "";
+
+  // `vite` and `vite preview` serve the data API; `vite build` needs no data.
+  if (command === "serve") {
+    try {
+      const settings = readDataSettings(loadEnv(mode, projectRoot, "PHLASK_"), projectRoot);
+      const repo = await ensureDataRepo(settings, (line) => console.error(line));
+      dataSource = describeUpstream(settings);
+      console.error(
+        `Data: ${dataSource}, branch ${repo.ref} at ${repo.commit.slice(0, 7)} (${path.relative(projectRoot, repo.gitDir)})`,
+      );
+      if (repo.sample) {
+        console.error(
+          "Using invented sample records. Set PHLASK_DATA_UPSTREAM in .env to use real data.",
+        );
+      }
+      plugins.push(gitsheetsApiVite({ prefix: API_PREFIX, gitDir: repo.gitDir, branch: repo.ref }));
+    } catch (error) {
+      if (error instanceof DataRepoError || error instanceof SettingsError) {
+        console.error(`\n${error.message}\n`);
+        process.exit(1);
+      }
+      throw error;
+    }
+  }
+
+  return {
+    plugins,
+    define: {
+      "import.meta.env.VITE_PHLASK_DATA_SOURCE": JSON.stringify(dataSource),
     },
-  },
+    resolve: {
+      alias: {
+        "@": path.resolve(projectRoot, "src"),
+      },
+    },
+    // Serve MapLibre's published files as they are, so dev and build run the same bytes.
+    optimizeDeps: {
+      exclude: ["maplibre-gl"],
+    },
+  };
 });
