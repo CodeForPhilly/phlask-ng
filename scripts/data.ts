@@ -46,7 +46,9 @@ async function main(command: string | undefined, arg: string | undefined): Promi
         `Rebuilt the sample repository at ${path.relative(projectRoot, settings.sampleDir)} (${commit.slice(0, 7)}).`,
       );
       if (settings.upstream === null) {
-        log("To serve it, delete .data/phlask-data.git and start the app again.");
+        log(
+          `To serve it, delete ${path.relative(projectRoot, settings.gitDir)} and start the app again.`,
+        );
       }
       return;
     }

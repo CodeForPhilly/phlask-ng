@@ -4,11 +4,11 @@
 import path from "node:path";
 
 /** Where each checkout keeps its own data, relative to the project root. Gitignored. */
-export const DATA_DIR = ".data";
-/** The bare clone the API reads. */
-export const DATA_CLONE = `${DATA_DIR}/phlask-data.git`;
-/** The synthetic data repository built when no upstream is set. */
-export const SAMPLE_REPO = `${DATA_DIR}/sample-data.git`;
+export const DEFAULT_DATA_DIR = ".data";
+/** The bare clone the API reads, inside the data directory. */
+export const DATA_CLONE = "phlask-data.git";
+/** The synthetic data repository built when no upstream is set, inside the data directory. */
+export const SAMPLE_REPO = "sample-data.git";
 
 export const DEFAULT_REF = "main";
 
@@ -57,8 +57,8 @@ function isBranchName(value: string): boolean {
 }
 
 /**
- * Reads `PHLASK_DATA_UPSTREAM` and `PHLASK_DATA_REF` from `env`. A relative
- * upstream path is taken from `projectRoot`.
+ * Reads `PHLASK_DATA_UPSTREAM`, `PHLASK_DATA_REF` and `PHLASK_DATA_DIR` from
+ * `env`. Relative paths are taken from `projectRoot`.
  */
 export function readDataSettings(
   env: Record<string, string | undefined>,
@@ -66,6 +66,7 @@ export function readDataSettings(
 ): DataSettings {
   const rawUpstream = env.PHLASK_DATA_UPSTREAM?.trim() ?? "";
   const rawRef = env.PHLASK_DATA_REF?.trim() ?? "";
+  const dataDir = path.resolve(projectRoot, env.PHLASK_DATA_DIR?.trim() || DEFAULT_DATA_DIR);
 
   let upstream: string | null = null;
   if (rawUpstream !== "") {
@@ -90,8 +91,8 @@ export function readDataSettings(
     projectRoot,
     upstream,
     ref,
-    gitDir: path.resolve(projectRoot, DATA_CLONE),
-    sampleDir: path.resolve(projectRoot, SAMPLE_REPO),
+    gitDir: path.join(dataDir, DATA_CLONE),
+    sampleDir: path.join(dataDir, SAMPLE_REPO),
   };
 }
 

@@ -12,6 +12,12 @@ describe("readDataSettings", () => {
     expect(settings.sampleDir).toBe("/work/phlask-ng/.data/sample-data.git");
   });
 
+  test("the data directory can move", () => {
+    const settings = readDataSettings({ PHLASK_DATA_DIR: "../data-for-tests" }, root);
+    expect(settings.gitDir).toBe("/work/data-for-tests/phlask-data.git");
+    expect(settings.sampleDir).toBe("/work/data-for-tests/sample-data.git");
+  });
+
   test("blank values count as unset", () => {
     const settings = readDataSettings({ PHLASK_DATA_UPSTREAM: "  ", PHLASK_DATA_REF: "" }, root);
     expect(settings.upstream).toBeNull();

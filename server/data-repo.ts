@@ -107,7 +107,7 @@ async function checkOrigin(settings: DataSettings): Promise<void> {
         `  ${origin || "(nowhere recorded)"}`,
         `but the settings now name`,
         `  ${expected}`,
-        "Delete the clone to copy the new one: rm -rf .data/phlask-data.git",
+        `Delete the clone to copy the new one: rm -rf ${settings.gitDir}`,
       ].join("\n"),
     );
   }
