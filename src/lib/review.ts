@@ -1,0 +1,120 @@
+// What the review screen shows of a submission's change: the record's fields
+// before and after, named and valued as people read them.
+// See specs/screens/review.md.
+
+import { type Hours, type ResourceType } from "./contracts.gen.ts";
+import { fieldLabel, formatHours, labelFor, optionLabels } from "./labels.ts";
+import { formFields } from "./suggestion.ts";
+
+export interface FieldRow {
+  /** The field's path with dots: `water.dispenserType`. */
+  key: string;
+  label: string;
+  before: string | null;
+  after: string | null;
+  /** Set by the app, not the visitor: listed after the rest. */
+  automatic: boolean;
+}
+
+/** Fields the app sets on every suggestion; a reviewer reads them last. */
+const AUTOMATIC = new Set(["id", "version", "dateCreated", "lastModified"]);
+const AUTOMATIC_PARENTS = new Set(["source", "verification"]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The record's fields by dotted path; objects are opened, lists stay whole. */
+export function flatten(record: Record<string, unknown> | null, prefix = ""): Map<string, unknown> {
+  const fields = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(record ?? {})) {
+    const path = `${prefix}${key}`;
+    if (isPlainObject(value)) {
+      for (const [inner, innerValue] of flatten(value, `${path}.`)) {
+        fields.set(inner, innerValue);
+      }
+    } else {
+      fields.set(path, value);
+    }
+  }
+  return fields;
+}
+
+/** A value as a person reads it: codes by their labels, lists joined, yes and no. */
+export function formatValue(key: string, value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const table = optionLabels[key];
+  if (key === "hours" && Array.isArray(value)) {
+    return formatHours(value as Hours[]).join("; ");
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) =>
+        typeof item === "string" ? labelFor(table ?? {}, item) : JSON.stringify(item),
+      )
+      .join(", ");
+  }
+  if (typeof value === "boolean") {
+    return value ? "Yes" : "No";
+  }
+  if (typeof value === "string") {
+    return table ? labelFor(table, value) : value;
+  }
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+/** "Water: kind of tap" for a type's detail; the plain label for anything else. */
+function rowLabel(key: string): string {
+  const parts = key.split(".");
+  const label = fieldLabel(key);
+  if (parts.length === 1 || AUTOMATIC_PARENTS.has(parts[0])) {
+    return label;
+  }
+  return `${fieldLabel(parts[0])}: ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
+function isAutomatic(key: string): boolean {
+  return AUTOMATIC.has(key) || AUTOMATIC_PARENTS.has(key.split(".")[0]);
+}
+
+/**
+ * The rows for one changed record. A new record lists every field; a change
+ * lists only the fields that differ. The form's fields come first, in the
+ * form's order, then any others the record has, then the fields the app sets.
+ */
+export function fieldRows(
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+): FieldRow[] {
+  const old = flatten(before);
+  const now = flatten(after);
+  const keys = [...new Set([...now.keys(), ...old.keys()])];
+  const rows = keys
+    .filter(
+      (key) => before === null || JSON.stringify(old.get(key)) !== JSON.stringify(now.get(key)),
+    )
+    .map((key) => ({
+      key,
+      label: rowLabel(key),
+      before: before === null ? null : formatValue(key, old.get(key)),
+      after: formatValue(key, now.get(key)),
+      automatic: isAutomatic(key),
+    }));
+  const type = (after?.resourceType ?? before?.resourceType ?? "") as ResourceType | "";
+  const order = new Map(formFields(type).map((field, index) => [field.key, index]));
+  const rank = (row: FieldRow) => (row.automatic ? 2 : order.has(row.key) ? 0 : 1);
+  // A stable sort: rows of one rank keep the record's order.
+  return rows.toSorted(
+    (a, b) =>
+      rank(a) - rank(b) || (rank(a) === 0 ? (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0) : 0),
+  );
+}
+
+/** `[longitude, latitude]` of a record, or `null` when it has no usable point. */
+export function pointOf(record: Record<string, unknown> | null): [number, number] | null {
+  const lat = record?.latitude;
+  const lng = record?.longitude;
+  return typeof lat === "number" && typeof lng === "number" ? [lng, lat] : null;
+}
