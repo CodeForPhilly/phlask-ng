@@ -14,9 +14,8 @@ import { resourceTypeValues } from "@/lib/contracts.gen.ts";
 import {
   BASEMAP_STYLE_URL,
   CLUSTER_COLOR,
-  DEFAULT_CENTER,
-  DEFAULT_ZOOM,
   LABEL_FONT,
+  PHILADELPHIA_BOUNDS,
   typeStyles,
 } from "@/lib/mapStyle.ts";
 
@@ -175,8 +174,8 @@ export function ResourceMap({ features, selectedPath, onSelect }: Props) {
       const map = new MapLibreMap({
         container: element,
         style: BASEMAP_STYLE_URL,
-        center: DEFAULT_CENTER,
-        zoom: DEFAULT_ZOOM,
+        bounds: PHILADELPHIA_BOUNDS,
+        fitBoundsOptions: { padding: 16 },
         attributionControl: { compact: true },
       });
       mapRef.current = map;

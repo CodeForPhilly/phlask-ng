@@ -13,9 +13,11 @@ export const BASEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/positron"
 /** Fonts the basemap's glyph server has, for the letters and cluster counts. */
 export const LABEL_FONT = ["Noto Sans Bold"];
 
-/** Philadelphia, City Hall. */
-export const DEFAULT_CENTER: [number, number] = [-75.1636, 39.9526];
-export const DEFAULT_ZOOM = 11.5;
+/** Philadelphia's city limits, south-west and north-east corners: the first view on any screen. */
+export const PHILADELPHIA_BOUNDS: [[number, number], [number, number]] = [
+  [-75.28, 39.867],
+  [-74.955, 40.138],
+];
 
 export interface TypeStyle {
   /** Fill colour; white text on it passes WCAG AA (4.5:1). */
