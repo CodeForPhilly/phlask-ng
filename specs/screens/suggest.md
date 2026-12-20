@@ -38,7 +38,8 @@ The form is a panel over the map, where a place's details otherwise show, so the
 ## Actions
 
 - **Send**: checks the form; when it passes, waits out the fill time and sends the submission. A second press while sending does nothing. Sending again after a failure uses the same idempotency key.
-- **Cancel**, the close button, or Escape: closes the form and goes back to the map (to the place's details, for an edit). What was typed is dropped.
+- **Cancel** or the close button: closes the form and goes back to the map (to the place's details, for an edit). What was typed is dropped. Escape does not close the form, so a key pressed to dismiss a phone's keyboard or a browser's suggestions never throws away what was typed.
+- **Editing a field** that has a problem takes its problem out of the list at the top and from under the field; the rest stay until the next send.
 - **Map click**: sets the pin.
 - **Suggest another place** (after sending): a fresh, empty form with a new idempotency key and id.
 
