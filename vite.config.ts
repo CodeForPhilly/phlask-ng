@@ -13,8 +13,12 @@ export default defineConfig(async ({ command, mode }) => {
   const plugins: PluginOption[] = [react(), tailwindcss()];
   let dataSource = "";
 
+  // `--mode static` builds the app for the static site: it reads the data files
+  // the static export writes (scripts/export-static.ts) instead of the API.
+  const dataMode = mode === "static" ? "static" : "api";
+
   // `vite` and `vite preview` serve the data API; `vite build` needs no data.
-  if (command === "serve") {
+  if (command === "serve" && dataMode === "api") {
     try {
       const settings = readDataSettings(loadEnv(mode, projectRoot, "PHLASK_"), projectRoot);
       const repo = await ensureDataRepo(settings, (line) => console.error(line));
@@ -48,6 +52,7 @@ export default defineConfig(async ({ command, mode }) => {
       chunkSizeWarningLimit: 1600,
     },
     define: {
+      "import.meta.env.VITE_DATA_MODE": JSON.stringify(dataMode),
       "import.meta.env.VITE_PHLASK_DATA_SOURCE": JSON.stringify(dataSource),
     },
     resolve: {
