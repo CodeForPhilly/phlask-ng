@@ -13,22 +13,24 @@ import { type Provider, type Resource } from "../src/lib/contracts.gen.ts";
 const AUTHOR = { name: "phlask-ng sample data", email: "sample-data@noreply.invalid" };
 
 // gitsheets finds a place's point from the resources contract, which marks
-// `latitude` and `longitude` with `x-gitsheets-role`. The `[gitsheet.geometry]`
-// table below is the data API's own, older way to say the same: the dev
-// server's gitsheets-api 2.18.0-rc.1 still needs it to answer
-// `format=geojson`. gitsheets itself ignores the table. It goes when
-// gitsheets-api reads the core's geometry.
+// `latitude` and `longitude` with `x-gitsheets-role`; the data API reads the
+// same marks. `[gitsheet.submissions]` lets the data API take suggestions for
+// this sheet, new places and edits but not deletions, for review
+// (specs/behaviors/suggestions.md § The data's policy). There is no
+// `[gitsheet.attachments]`, so it takes no photos.
 const RESOURCES_CONFIG = `# Places on the PHLASK map. Grouped by type for browsing; the id alone is unique.
 [gitsheet]
 root = 'resources'
 path = '\${{ resourceType.toLowerCase() }}/\${{ id }}'
 implements = ['phlask.me/resources/v1']
 
-[gitsheet.geometry]
-point = { latitude = 'latitude', longitude = 'longitude' }
-
 [gitsheet.fields.providers]
 reference = { sheet = 'providers' }
+
+# Suggestions from the app, reviewed before they land (gitsheets-api).
+[gitsheet.submissions]
+mode = 'submission'
+allow = ['create', 'update']
 `;
 
 const PROVIDERS_CONFIG = `# Organizations whose listings appear on the map.

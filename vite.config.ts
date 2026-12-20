@@ -2,7 +2,8 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { type PluginOption, defineConfig, loadEnv } from "vite";
-import { DataRepoError, ensureDataRepo } from "./server/data-repo.ts";
+import { authorize } from "./server/authorize.ts";
+import { DataRepoError, ensureDataRepo, takesSuggestions } from "./server/data-repo.ts";
 import { SettingsError, describeUpstream, readDataSettings } from "./server/settings.ts";
 import { API_PREFIX } from "./src/lib/config.ts";
 
@@ -30,9 +31,20 @@ export default defineConfig(async ({ command, mode }) => {
           "Using invented sample records. Set PHLASK_DATA_UPSTREAM in .env to use real data.",
         );
       }
+      if (!(await takesSuggestions(repo))) {
+        console.error(
+          "This data takes no suggestions: its resources sheet has no [gitsheet.submissions] table.\n" +
+            "With the sample data, delete .data and start again to rebuild it " +
+            "(README: Suggesting and reviewing changes).",
+        );
+      }
       // Loaded only here, so a build (static or not) never loads the API server.
       const { gitsheetsApiVite } = await import("gitsheets-api/vite");
-      plugins.push(gitsheetsApiVite({ prefix: API_PREFIX, gitDir: repo.gitDir, branch: repo.ref }));
+      // One rule for who may do what (server/authorize.ts): anyone reads and
+      // suggests; only someone on this computer accepts or rejects.
+      plugins.push(
+        gitsheetsApiVite({ prefix: API_PREFIX, gitDir: repo.gitDir, branch: repo.ref, authorize }),
+      );
     } catch (error) {
       if (error instanceof DataRepoError || error instanceof SettingsError) {
         console.error(`\n${error.message}\n`);

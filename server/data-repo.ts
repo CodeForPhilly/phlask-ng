@@ -206,3 +206,19 @@ export async function pullDataRepo(
   }
   return { repo: await ensureDataRepo(settings, log), before, outcome: result.outcome };
 }
+
+/**
+ * Whether the data's resources sheet takes suggestions at its branch tip: its
+ * config has a `[gitsheet.submissions]` table (specs/behaviors/suggestions.md
+ * § The data's policy). Reads the raw TOML, as the data API does.
+ */
+export async function takesSuggestions(
+  repo: Pick<DataRepo, "gitDir" | "commit">,
+): Promise<boolean> {
+  try {
+    const config = await git(["show", `${repo.commit}:.gitsheets/resources.toml`], repo.gitDir);
+    return /^\s*\[gitsheet\.submissions\]/mu.test(config);
+  } catch {
+    return false;
+  }
+}
