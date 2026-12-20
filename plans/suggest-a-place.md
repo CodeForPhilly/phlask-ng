@@ -38,16 +38,16 @@ Out, each written up in the README's "Not built yet" or the closeout's follow-up
 
 ## Validation
 
-- [ ] `bun run lint`, `bun run format:check`, `bun run typecheck` pass.
-- [ ] `bun run test` passes, including the new unit, integration and browser tests.
-- [ ] `bun run build` and `bun run build:static` pass; the static build's JavaScript holds no `v0/submissions` and no `v0/records` write call.
-- [ ] The browser test passes 10 times in a row.
-- [ ] A new place suggested on the sample data shows in `/review`, is accepted, and shows on the map.
-- [ ] A rejected suggestion leaves the list and its detail is `404`.
-- [ ] A suggestion the data's own rule refuses shows the API's issue next to the field.
-- [ ] `accept` from a non-loopback address or `Host` is refused, and the review page explains the `403`.
-- [ ] A submission without the fill-time header, or with the honeypot filled, is refused.
-- [ ] `sharp` loads under Bun.
+- [x] `bun run lint`, `bun run format:check`, `bun run typecheck` pass.
+- [x] `bun run test` passes, including the new unit, integration and browser tests.
+- [x] `bun run build` and `bun run build:static` pass; the static build's JavaScript holds no `v0/submissions` and no `v0/records` write call.
+- [x] The browser test passes 10 times in a row.
+- [x] A new place suggested on the sample data shows in `/review`, is accepted, and shows on the map.
+- [x] A rejected suggestion leaves the list and its detail is `404`.
+- [x] A suggestion the data's own rule refuses shows the API's issue next to the field.
+- [x] `accept` from a non-loopback address or `Host` is refused, and the review page explains the `403`.
+- [x] A submission without the fill-time header, or with the honeypot filled, is refused.
+- [x] `sharp` loads under Bun.
 
 ## Risks / unknowns
 
@@ -57,4 +57,15 @@ Out, each written up in the README's "Not built yet" or the closeout's follow-up
 
 ## Notes
 
+- **Still `in-progress`** only because of `awaits:`: everything is built and checked on tarballs of the unreleased `gitsheets` and `gitsheets-api`. The last commit on the branch is the temporary dependency commit; replacing it with the published versions, and running the checks again, closes the plan.
+- **One `gitsheets`.** `gitsheets-api` declares `gitsheets: "*"`, which a pre-release (`0.0.0-dev`) does not satisfy, so without `overrides` the API gets a second, published `gitsheets` without merge commits. The temporary commit carries an `overrides` entry; the published pair pins `^<version>` and needs none.
+- **`sharp`** (the API's photo re-encoder) is installed as the API's dependency and loads under Bun 1.5.0 (libvips 8.18.8, sharp 0.35.6), though this feature sends no photos.
+- **Spam checks travel as headers** because `authorize` runs before the body is read and the adapters refuse a body something else has read; the API has no hook between the two.
+- **"Another address" in the browser test** is `review.localhost`: Chrome resolves it to this machine and Vite allows it, but the rule trusts only the three loopback names. Listening on the network for the test would have exposed the dev server on a public interface on the development host. The unit tests cover a non-loopback peer address.
+- **Validation counts** (2026-12-20): lint clean; format clean; types clean; `bun run test` 97 pass, 0 fail across 13 files; `bun run build` and `bun run build:static` pass; the browser test passed 10 of 10 runs in a row.
+
 ## Follow-ups
+
+- Tracked as: the tarball dependency commit, swapped for the published `gitsheets` and `gitsheets-api` before merge.
+- Tracked as: README "Not built yet" (photos, sign-in, pushing accepted changes upstream, hours and providers and open tags in the form, a deployed server).
+- Tracked as: the operator's report, for the real data repository's `[gitsheet.submissions]` table, which only its maintainers may add.
