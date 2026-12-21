@@ -119,7 +119,9 @@ One rule, in [`server/authorize.ts`](server/authorize.ts), for the dev server, `
 | Suggest | Anyone, when the spam checks below pass |
 | Accept, reject (and direct writes, which the app never uses) | Only someone on the computer the server runs on |
 
-"On the computer" means all three: the connection comes from a loopback address (`127.0.0.1`, `::1`), the `Host` header is `localhost`, `127.0.0.1` or `[::1]`, and an `Origin` header, if the request has one, is that same address. So a maintainer reviews by running the app on their own computer. Anyone else who tries is refused, and the review screen says "Reviewing needs a maintainer running the app on their own computer for now." A phone on your network (`bun run dev -- --host`) can suggest but not review.
+A suggestion may change places only (the resources sheet): one that touches any other sheet is refused.
+
+"On the computer" is the data API's own local check, and means all three: the connection comes from a loopback address (`127.0.0.1`, `::1`), the `Host` header is `localhost`, `127.0.0.1` or `[::1]`, and an `Origin` header, if the request has one, is that same address. So a maintainer reviews by running the app on their own computer. Anyone else who tries is refused, and the review screen says "Reviewing needs a maintainer running the app on their own computer for now." A phone on your network (`bun run dev -- --host`) can suggest but not review.
 
 Behind a proxy on the same machine, every connection comes from a loopback address. The `Host` check still refuses requests the proxy forwards under a public name, but a deployment behind a proxy needs a rule of its own (a sign-in) before it is used.
 

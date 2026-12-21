@@ -57,17 +57,21 @@ Text is trimmed; an empty box means the field is absent, as the contract require
 
 Before sending, the app checks the record against the contract, with the keywords the contract uses (`type`, `required`, `enum`, `minLength`, `minimum`, `maximum`, `minItems`, `uniqueItems`, `pattern`, `format`). Each problem is shown next to its field, in plain words.
 
-The API's `422` answers carry `issues`, each with a `path` into the record. They are shown the same way: an issue whose path (or, for a missing required field, the field it names) is a field of the form is shown next to that field; any other is listed at the top of the form with the API's own message. A data repository may add rules of its own (a sheet's `[gitsheet.schema]`), so this happens even when the app's check passed.
+The API's `422` answers carry `issues`, each with a `path` into the record and the index of the change it belongs to (`change`). They are shown the same way: an issue of the form's one change whose path (or, for a missing required field, the field it names) is a field of the form is shown next to that field; any other is listed at the top of the form with the API's own message. The API reports a missing required field at the object that lacks it and names the field only in its message (JarvusInnovations/gitsheets#412), so the app reads the name from the message until the API reports it. A data repository may add rules of its own (a sheet's `[gitsheet.schema]`), so this happens even when the app's check passed.
 
 ### Who may do what
 
-One function, `authorize` in [`server/authorize.ts`](../../server/authorize.ts), decides for every server that mounts the API:
+Two hooks in [`server/authorize.ts`](../../server/authorize.ts) decide for every server that mounts the API. `authorize` sees each request before its body is read and decides who may act:
 
 | Action | Who |
 | --- | --- |
 | `read` (the map's data, and the list and details of open submissions) | Anyone, as `{ kind: "anonymous" }` |
 | `submit` | Anyone, as `{ kind: "anonymous" }`, when the spam checks below pass |
 | `accept`, `reject`, `write` (direct writes) | Only a request from this computer: its connection comes from a loopback address (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`), its `Host` is a loopback name (`localhost`, `127.0.0.1`, `[::1]`, any port), and its `Origin`, when it has one, is the same host and port. The actor is `{ kind: "person", slug: "local-maintainer" }` |
+
+"A request from this computer" is the data API's own check (`isLocalRequest`, the checks its `localAuthorize` makes), not a copy of it. An anonymous actor is returned only for `read` and `submit`; the API never lets one accept or reject.
+
+`beforeWrite` sees what a write would change, once its body is read: a submission whose changes touch any sheet but `resources` is refused with `403`. The data's policy already keeps other sheets from taking suggestions; this keeps the app's rule from depending on it.
 
 There are no accounts. A maintainer reviews by running the app on their own computer. The `Host` and `Origin` checks stop a web page the maintainer visits from accepting through their browser (DNS rebinding, cross-site posts). Behind a proxy on the same machine every connection is loopback, so the `Host` check is what refuses those; such a deployment needs its own rule before it is used.
 
