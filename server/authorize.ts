@@ -4,25 +4,33 @@
 //   read, submit              anyone (anonymous); submit also passes the spam checks
 //   accept, reject, write     only a request from this computer
 //
-// There are no accounts. "From this computer" is three checks together: the
-// connection comes from a loopback address, the Host header is a loopback
-// name, and an Origin header, when there is one, is that same host and port.
-// The last two stop a web page the maintainer has open from acting through
-// their browser (DNS rebinding, cross-site posts); the first stops anyone
-// else on the network. Behind a proxy on the same machine every connection
-// is loopback, so only the Host check would refuse: such a deployment needs
-// its own rule. See specs/behaviors/suggestions.md § Who may do what.
+// There are no accounts. "From this computer" is the data API's own local
+// check (`isLocalRequest`, what its `localAuthorize` uses), three checks
+// together: the connection comes from a loopback address, the Host header is
+// a loopback name, and an Origin header, when there is one, is that same host
+// and port. The last two stop a web page the maintainer has open from acting
+// through their browser (DNS rebinding, cross-site posts); the first stops
+// anyone else on the network. Behind a proxy on the same machine every
+// connection is loopback, so only the Host check would refuse: such a
+// deployment needs its own rule. See specs/behaviors/suggestions.md § Who
+// may do what.
+//
+// `beforeWrite` adds what `authorize` cannot see, since it runs before the
+// body is read: a suggestion changes only the resources sheet.
 
 import { type FastifyRequest } from "fastify";
-import { type Action, type Actor, type Authorize } from "gitsheets-api";
+import {
+  type Action,
+  type Actor,
+  type Authorize,
+  type BeforeWrite,
+  type RequestFacts as LocalFacts,
+  isLocalRequest,
+} from "gitsheets-api";
 import { FORM_AGE_HEADER, FORM_TRAP_HEADER, MIN_FILL_MS } from "../src/lib/spam.ts";
 
-/** What the rule reads from a request. */
-export interface RequestFacts {
-  /** The connection's peer address. */
-  remoteAddress?: string;
-  host?: string;
-  origin?: string;
+/** What the rule reads from a request: the data API's local facts, and the two spam headers. */
+export interface RequestFacts extends LocalFacts {
   /** `X-Phlask-Form-Age`: milliseconds since the form opened. */
   formAge?: string;
   /** `X-Phlask-Form-Trap`: the hidden box's value. */
@@ -43,50 +51,11 @@ export const NOT_LOCAL =
 export const LOOKS_AUTOMATED = "This suggestion was refused because it looks automated.";
 export const NOT_FROM_FORM =
   "Suggestions are taken from the app's form only. Open the form and send it from there.";
+export const ONLY_PLACES = "Suggestions can change places only.";
+/** The one sheet a suggestion may change. */
+export const SUGGESTION_SHEET = "resources";
 export const TOO_QUICK =
   "This suggestion was sent too soon after the form opened. Wait a few seconds and send it again.";
-
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** `127.0.0.0/8`, `::1`, and IPv4 loopback mapped into IPv6. */
-export function isLoopbackAddress(address: string | undefined): boolean {
-  if (address === undefined) {
-    return false;
-  }
-  const ipv4 = address.replace(/^::ffff:/iu, "");
-  return address === "::1" || /^127(?:\.\d{1,3}){3}$/u.test(ipv4);
-}
-
-/** A Host header (or URL host) as a lower-case name and a port, or `null` when it does not parse. */
-function splitHost(host: string): { name: string; port: string } | null {
-  const match = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(?::(\d+))?$/iu.exec(host.trim());
-  return match ? { name: match[1].toLowerCase(), port: match[2] ?? "" } : null;
-}
-
-function sameOrigin(origin: string, host: { name: string; port: string }): boolean {
-  let url: URL;
-  try {
-    url = new URL(origin);
-  } catch {
-    return false;
-  }
-  const defaultPort = url.protocol === "https:" ? "443" : "80";
-  return (
-    url.hostname.toLowerCase() === host.name && (url.port || defaultPort) === (host.port || "80")
-  );
-}
-
-/** Whether a request is from someone at this computer, by the three checks above. */
-export function isLocal(facts: RequestFacts): boolean {
-  if (!isLoopbackAddress(facts.remoteAddress)) {
-    return false;
-  }
-  const host = facts.host === undefined ? null : splitHost(facts.host);
-  if (!host || !LOOPBACK_HOSTS.has(host.name)) {
-    return false;
-  }
-  return facts.origin === undefined || facts.origin === "" || sameOrigin(facts.origin, host);
-}
 
 /** The spam checks on a submission: the honeypot is empty and the form was open long enough. */
 function checkSubmission(facts: RequestFacts): Decision {
@@ -112,7 +81,7 @@ export function decide(action: Action, facts: RequestFacts): Decision {
     case "accept":
     case "reject":
     case "write":
-      return isLocal(facts)
+      return isLocalRequest(facts, action)
         ? { allow: true, actor: LOCAL_MAINTAINER }
         : { allow: false, status: 403, message: NOT_LOCAL };
     default:
@@ -142,4 +111,11 @@ export const authorize: Authorize = async (request, action) => {
     return decision.actor;
   }
   throw Object.assign(new Error(decision.message), { status: decision.status });
+};
+
+/** The data API's `beforeWrite`: a suggestion (a `submit`) changes the resources sheet only. */
+export const beforeWrite: BeforeWrite = (_request, { action, changes }) => {
+  if (action === "submit" && changes.some((change) => change.sheet !== SUGGESTION_SHEET)) {
+    throw Object.assign(new Error(ONLY_PLACES), { status: 403 });
+  }
 };

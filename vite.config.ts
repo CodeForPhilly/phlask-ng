@@ -2,7 +2,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { type PluginOption, defineConfig, loadEnv } from "vite";
-import { authorize } from "./server/authorize.ts";
+import { authorize, beforeWrite } from "./server/authorize.ts";
 import { DataRepoError, ensureDataRepo, takesSuggestions } from "./server/data-repo.ts";
 import { SettingsError, describeUpstream, readDataSettings } from "./server/settings.ts";
 import { API_PREFIX } from "./src/lib/config.ts";
@@ -41,9 +41,15 @@ export default defineConfig(async ({ command, mode }) => {
       // Loaded only here, so a build (static or not) never loads the API server.
       const { gitsheetsApiVite } = await import("gitsheets-api/vite");
       // One rule for who may do what (server/authorize.ts): anyone reads and
-      // suggests; only someone on this computer accepts or rejects.
+      // suggests places; only someone on this computer accepts or rejects.
       plugins.push(
-        gitsheetsApiVite({ prefix: API_PREFIX, gitDir: repo.gitDir, branch: repo.ref, authorize }),
+        gitsheetsApiVite({
+          prefix: API_PREFIX,
+          gitDir: repo.gitDir,
+          branch: repo.ref,
+          authorize,
+          beforeWrite,
+        }),
       );
     } catch (error) {
       if (error instanceof DataRepoError || error instanceof SettingsError) {

@@ -16,10 +16,10 @@ import { createReadStream, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { type AddressInfo } from "node:net";
 import path from "node:path";
-import { localBackend } from "gitsheets-api";
+import { isLoopbackHost, localBackend, parseHost } from "gitsheets-api";
 import { createNodeHandler } from "gitsheets-api/node";
 import { API_PREFIX } from "../src/lib/config.ts";
-import { authorize } from "./authorize.ts";
+import { authorize, beforeWrite } from "./authorize.ts";
 
 export const DEFAULT_PORT = 4174;
 export const DEFAULT_HOST = "127.0.0.1";
@@ -59,14 +59,6 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** The name in a Host header, lower case, without its port. */
-export function hostName(host: string | undefined): string {
-  const match = /^(\[[0-9a-f:.]+\]|[^:[\]]+)(?::\d+)?$/iu.exec((host ?? "").trim());
-  return match ? match[1].toLowerCase() : "";
-}
-
 function isFile(file: string): boolean {
   try {
     return statSync(file).isFile();
@@ -105,18 +97,18 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   if (!isFile(index)) {
     throw new Error(`${index} is missing. Build the app first: bun run build`);
   }
-  const allowed = new Set([
-    ...LOOPBACK_HOSTS,
-    ...(options.allowedHosts ?? []).map((name) => name.toLowerCase()),
-  ]);
+  const allowed = new Set((options.allowedHosts ?? []).map((name) => name.toLowerCase()));
+  const served = (host: string | undefined) =>
+    isLoopbackHost(host) || allowed.has(parseHost(host ?? "")?.name ?? "");
   const api = await createNodeHandler({
     prefix: API_PREFIX,
     backend: localBackend({ gitDir: options.gitDir, branch: options.branch, submodule: null }),
     authorize,
+    beforeWrite,
   });
 
   const server = createServer((request, response) => {
-    if (!allowed.has(hostName(request.headers.host))) {
+    if (!served(request.headers.host)) {
       send(
         response,
         403,

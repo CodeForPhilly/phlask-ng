@@ -1,17 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { gitsheetsApi, localBackend } from "gitsheets-api";
 import {
   LOCAL_MAINTAINER,
   LOOKS_AUTOMATED,
   NOT_FROM_FORM,
   NOT_LOCAL,
+  ONLY_PLACES,
   TOO_QUICK,
   authorize,
+  beforeWrite,
   decide,
-  isLoopbackAddress,
 } from "../server/authorize.ts";
 import { buildSampleRepo } from "../server/sample-data.ts";
 import { projectRoot } from "./support/devServer.ts";
@@ -88,12 +89,53 @@ describe("the rule", () => {
     });
   }
 
-  test("loopback addresses", () => {
-    for (const address of ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"]) {
-      expect(isLoopbackAddress(address)).toBe(true);
+  test("only read and submit are anonymous", () => {
+    for (const action of ["read", "submit", "accept", "reject", "write"] as const) {
+      const decision = decide(action, { ...local, ...submit });
+      expect(decision.allow && decision.actor.kind).toBe(
+        action === "read" || action === "submit" ? "anonymous" : "person",
+      );
     }
-    for (const address of ["10.0.0.1", "::ffff:10.0.0.1", "1.127.0.0", "", undefined]) {
-      expect(isLoopbackAddress(address)).toBe(false);
+  });
+});
+
+const change = (sheet: string) => ({
+  op: "upsert" as const,
+  sheet,
+  path: "water/1",
+  exists: false,
+});
+
+describe("what a write may touch", () => {
+  const request = {} as FastifyRequest;
+  const actor = { kind: "anonymous" } as const;
+
+  test("a suggestion may change the resources sheet", () => {
+    expect(
+      beforeWrite(request, { action: "submit", actor, changes: [change("resources")] }),
+    ).toBeUndefined();
+  });
+
+  test("a suggestion that touches any other sheet is refused with a 403", () => {
+    let refused: unknown;
+    try {
+      void beforeWrite(request, {
+        action: "submit",
+        actor,
+        changes: [change("resources"), change("providers")],
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({ message: ONLY_PLACES, status: 403 });
+  });
+
+  test("the maintainer's own writes and reviews are not limited by sheet", () => {
+    const maintainer = LOCAL_MAINTAINER;
+    for (const action of ["write", "accept", "reject"] as const) {
+      expect(
+        beforeWrite(request, { action, actor: maintainer, changes: [change("providers")] }),
+      ).toBeUndefined();
     }
   });
 });

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
-import { type AppServer, hostName, startAppServer } from "../server/app-server.ts";
+import { type AppServer, startAppServer } from "../server/app-server.ts";
 import { NOT_LOCAL } from "../server/authorize.ts";
 import { buildSampleRepo } from "../server/sample-data.ts";
 import { projectRoot } from "./support/devServer.ts";
@@ -129,6 +129,4 @@ test("refuses host names it was not told to serve", async () => {
   const rebound = await call("/api/v0/health", { host: "attacker.example:4174" });
   expect(rebound.status).toBe(403);
   expect((await call("/", { host: "PHLASK.example.org" })).status).toBe(200);
-  expect(hostName("[::1]:4174")).toBe("[::1]");
-  expect(hostName("Example.org")).toBe("example.org");
 });
