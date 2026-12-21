@@ -141,7 +141,7 @@ Both are weak. They stop scripts that fill in every box or post without reading 
 - The size of the review queue.
 - Reading: anyone who can reach the server can read the data and the open suggestions. The dev server and `bun run start` answer only the loopback host names by default, which stops another web page reading them through your browser, but anyone you let reach the server (with `--host` or `HOST`) can read everything, real data included.
 
-**Photos** are refused: the data has no attachment policy. Taking them would need a `[gitsheet.attachments]` table in the resources sheet's config (`maxSize`, `types`, `maxCount`), a file input in the form passed to the client's `submit` as `files`, and a place to show them in the review screen and the details panel. The data API already strips each photo's location and other metadata. A photo is in the repository's history as soon as it is sent, whether or not it is accepted, so it needs a reviewer's eye even more than text.
+**Photos** are refused: the data has no attachment policy. Taking them would need a `[gitsheet.attachments]` table in the resources sheet's config (`maxSize`, `types`, `maxCount`), a file input in the form passed to the client's `submit` as `files`, and a place to show them in the review screen and the details panel. Under that table the `gitsheets` library strips each photo's location and other metadata as it stores it (`metadata = 'strip'`, the default), and refuses a file it cannot read (`422` `attachment_malformed`). A photo is in the repository's history as soon as it is sent, whether or not it is accepted, so it needs a reviewer's eye even more than text.
 
 ### The data's policy
 
