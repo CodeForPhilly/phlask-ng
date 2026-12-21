@@ -21,6 +21,3 @@ logs
 .DS_Store
 *.suo
 *.sw?
-
-# Tarballs of unreleased packages for local development (see README: Suggesting and reviewing changes). Never committed.
-vendor-dev

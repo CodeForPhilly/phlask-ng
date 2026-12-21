@@ -17,7 +17,7 @@ Whether a small community app can have all of these at once:
 ## How
 
 - Records live in their own data repo as [gitsheets](https://github.com/JarvusInnovations/gitsheets) sheets: one file per record, checked against a schema.
-- The app reads and writes them through `gitsheets-api`, which is being specified in [JarvusInnovations/gitsheets#397](https://github.com/JarvusInnovations/gitsheets/pull/397).
+- The app reads and writes them through [`gitsheets-api`](https://www.npmjs.com/package/gitsheets-api), the HTTP API that ships with gitsheets.
 - A suggested change from the public becomes a reviewable change in the data repo: its own branch, which a maintainer accepts (a merge) or rejects. See [Suggesting and reviewing changes](#suggesting-and-reviewing-changes).
 
 ## Start
@@ -157,10 +157,6 @@ allow = ['create', 'update']
 `mode = 'submission'` means changes go through review; `allow` lets a suggestion add a place or change one, but not delete one. The providers sheet has no such table, so it takes no writes.
 
 The real data repository ([CodeForPhilly/phlask-data](https://github.com/CodeForPhilly/phlask-data)) takes no suggestions until the same table is added to its `.gitsheets/resources.toml`, after its `[gitsheet.fields.providers]` table. Its `[gitsheet.geometry]` table, which this version of the data API ignores, can be removed in the same commit.
-
-### Until the data API is published
-
-`gitsheets` is the published 2.19.0. `gitsheets-api` with writes is not published yet, so `package.json` installs it from a tarball in `vendor-dev/`, which is gitignored and not in the repository: a fresh clone, and CI, cannot install it. Build the tarball from the API's pull request (JarvusInnovations/gitsheets#397) with `npm run build` then `npm pack` in its `packages/gitsheets-api`, copy it to `vendor-dev/gitsheets-api-0.0.0-dev.tgz`, and run `bun install`. When the API is published, set `gitsheets-api` to its version in `package.json`, run `bun install`, delete `vendor-dev/` and this section, and run the checks again. That swap replaces the branch's last commit, which holds everything temporary.
 
 ### The API on another origin
 
