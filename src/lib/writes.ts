@@ -10,17 +10,23 @@ import {
   type SubmissionDetail,
   type SubmissionsBody,
   type SubmitResult,
+  type ValidationIssue,
   type WriteBody,
   createClient,
 } from "gitsheets-api/client";
 import { apiBaseUrl } from "./config.ts";
+import { type Resource } from "./contracts.gen.ts";
 import { type Issue } from "./contract.ts";
 import { FORM_AGE_HEADER, FORM_TRAP_HEADER, MIN_FILL_MS } from "./spam.ts";
 
 export { GitsheetsApiError };
 
-function client(headers?: Record<string, string>): Client {
-  return createClient({ baseUrl: apiBaseUrl(), ...(headers ? { headers } : {}) });
+let shared: Client | undefined;
+
+/** One client for every call; a call's own headers go with that call. */
+function client(): Client {
+  shared ??= createClient({ baseUrl: apiBaseUrl() });
+  return shared;
 }
 
 /** A key for one form: the same form sent twice makes one submission. */
@@ -61,7 +67,8 @@ export async function sendSuggestion(
   if (options.trap !== "") {
     headers[FORM_TRAP_HEADER] = options.trap;
   }
-  return client(headers).submit(options.body, {
+  return client().submit(options.body, {
+    headers,
     idempotencyKey: options.idempotencyKey,
     ...(options.signal ? { signal: options.signal } : {}),
   });
@@ -71,8 +78,11 @@ export function listSubmissions(signal?: AbortSignal): Promise<SubmissionsBody> 
   return client().submissions({ perPage: 100, ...(signal ? { signal } : {}) });
 }
 
-export function loadSubmission(id: string, signal?: AbortSignal): Promise<SubmissionDetail> {
-  return client().submission(id, signal ? { signal } : {});
+export function loadSubmission(
+  id: string,
+  signal?: AbortSignal,
+): Promise<SubmissionDetail<Resource>> {
+  return client().submission<Resource>(id, signal ? { signal } : {});
 }
 
 export function acceptSubmission(id: string, message: string): Promise<AcceptResult> {
@@ -85,30 +95,26 @@ export function rejectSubmission(id: string, reason: string): Promise<RejectResu
   return client().reject(id, text === "" ? {} : { reason: text });
 }
 
-/** A problem's validation issues, when it has them (`422`). The client types them loosely. */
+/**
+ * A `422`'s validation issues about the form's record. The form sends one
+ * change, so an issue that names another change (`issue.change`) is not
+ * about a field: it is listed at the top with the record's other problems.
+ */
 export function issuesOf(error: unknown): Issue[] {
   if (!(error instanceof GitsheetsApiError)) {
     return [];
   }
-  const issues = error.problem.issues;
-  if (!Array.isArray(issues)) {
-    return [];
-  }
-  return issues
-    .filter(
-      (issue): issue is { path: unknown[]; message: string; code?: unknown } =>
-        typeof issue === "object" &&
-        issue !== null &&
-        Array.isArray((issue as { path?: unknown }).path) &&
-        typeof (issue as { message?: unknown }).message === "string",
-    )
-    .map((issue) => {
-      const mapped: Issue = { path: issue.path.map(String), message: issue.message };
-      if (typeof issue.code === "string") {
-        mapped.code = issue.code;
-      }
-      return mapped;
-    });
+  const issues: ValidationIssue[] = error.problem.issues ?? [];
+  return issues.map((issue) => {
+    if (issue.change !== undefined && issue.change !== 0) {
+      return { path: [], message: issue.message };
+    }
+    const mapped: Issue = { path: issue.path, message: issue.message };
+    if (issue.code !== undefined) {
+      mapped.code = issue.code;
+    }
+    return mapped;
+  });
 }
 
 /** What went wrong with a write, in plain words, for anything that is not a field's problem. */

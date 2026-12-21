@@ -6,8 +6,10 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from
 import { Link, useParams } from "react-router";
 import { type SubmissionDetail, type SubmissionsBody } from "gitsheets-api/client";
 import { PinMap } from "@/components/PinMap.tsx";
+import { type Resource } from "@/lib/contracts.gen.ts";
 import { fieldLabel } from "@/lib/labels.ts";
 import { fieldRows, pointOf } from "@/lib/review.ts";
+import { issueKey } from "@/lib/suggestion.ts";
 import {
   GitsheetsApiError,
   acceptSubmission,
@@ -151,7 +153,10 @@ export function ReviewListPage() {
 
 type Decided = { status: "accepted"; path: string | null } | { status: "rejected" };
 
-function ChangeTable({ change }: { change: SubmissionDetail["changes"][number] }) {
+/** A submission of places: the review screen reads only the members it shows, so new ones do no harm. */
+type Detail = SubmissionDetail<Resource>;
+
+function ChangeTable({ change }: { change: Detail["changes"][number] }) {
   const rows = fieldRows(change.before, change.after);
   const isNew = change.before === null;
   return (
@@ -209,7 +214,7 @@ function ChangeTable({ change }: { change: SubmissionDetail["changes"][number] }
   );
 }
 
-function CheckSummary({ check }: { check: SubmissionDetail["check"] }) {
+function CheckSummary({ check }: { check: Detail["check"] }) {
   if (check === null) {
     return null;
   }
@@ -235,14 +240,11 @@ function CheckSummary({ check }: { check: SubmissionDetail["check"] }) {
           </li>
         ))}
         {check.issues.map((issue, index) => {
-          const { path, message } = (issue ?? {}) as { path?: unknown[]; message?: string };
-          const key = Array.isArray(path)
-            ? path.filter((part) => !/^\d+$/u.test(String(part))).join(".")
-            : "";
+          const key = issueKey(issue);
           return (
             // oxlint-disable-next-line react/no-array-index-key -- issues have no id
             <li key={index}>
-              {key === "" ? "The record" : fieldLabel(key)}: {message ?? JSON.stringify(issue)}
+              {key === "" ? "The record" : fieldLabel(key)}: {issue.message}
             </li>
           );
         })}
@@ -275,7 +277,7 @@ function decisionFailure(error: unknown): string {
 export function ReviewDetailPage() {
   const { id = "" } = useParams();
   const load = useCallback((signal: AbortSignal) => loadSubmission(id, signal), [id]);
-  const [state, retry] = useLoad<SubmissionDetail>(load);
+  const [state, retry] = useLoad<Detail>(load);
   const [message, setMessage] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);

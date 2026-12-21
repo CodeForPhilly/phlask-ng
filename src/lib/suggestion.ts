@@ -349,16 +349,21 @@ export function checkRecord(record: Record<string, unknown>): Issue[] {
   return validate(record);
 }
 
+/**
+ * The property a `required` issue is about. The app's own check names it in
+ * `property`. The data API's issue has `path` at the object that lacks it and
+ * names it only in `message` (JarvusInnovations/gitsheets#412), so until the
+ * API reports it, it is read from the message, and an issue whose message
+ * does not match stays on the object (shown at the top of the form).
+ */
+function missingProperty(issue: Issue): string | undefined {
+  return issue.property ?? /^"([^"]+)" is a required property/u.exec(issue.message)?.[1];
+}
+
 /** The field key an issue points at: the missing property for `required`, list indexes dropped. */
 export function issueKey(issue: Issue): string {
-  let path = issue.path.map(String);
-  if (issue.code === "required") {
-    const property =
-      issue.property ?? /^"([^"]+)" is a required property/u.exec(issue.message)?.[1];
-    if (property !== undefined) {
-      path = [...path, property];
-    }
-  }
+  const property = issue.code === "required" ? missingProperty(issue) : undefined;
+  const path = property === undefined ? issue.path : [...issue.path, property];
   return path.filter((part) => !/^\d+$/u.test(part)).join(".");
 }
 

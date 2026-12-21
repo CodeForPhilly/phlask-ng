@@ -79,15 +79,17 @@ function isAutomatic(key: string): boolean {
   return AUTOMATIC.has(key) || AUTOMATIC_PARENTS.has(key.split(".")[0]);
 }
 
+/** A record as a submission's detail gives it: a `Resource`, or any object a data repository holds. */
+type AnyRecord = object | null;
+
 /**
  * The rows for one changed record. A new record lists every field; a change
  * lists only the fields that differ. The form's fields come first, in the
  * form's order, then any others the record has, then the fields the app sets.
  */
-export function fieldRows(
-  before: Record<string, unknown> | null,
-  after: Record<string, unknown> | null,
-): FieldRow[] {
+export function fieldRows(beforeRecord: AnyRecord, afterRecord: AnyRecord): FieldRow[] {
+  const before = beforeRecord as Record<string, unknown> | null;
+  const after = afterRecord as Record<string, unknown> | null;
   const old = flatten(before);
   const now = flatten(after);
   const keys = [...new Set([...now.keys(), ...old.keys()])];
@@ -113,8 +115,8 @@ export function fieldRows(
 }
 
 /** `[longitude, latitude]` of a record, or `null` when it has no usable point. */
-export function pointOf(record: Record<string, unknown> | null): [number, number] | null {
-  const lat = record?.latitude;
-  const lng = record?.longitude;
+export function pointOf(record: AnyRecord): [number, number] | null {
+  const lat = (record as Record<string, unknown> | null)?.latitude;
+  const lng = (record as Record<string, unknown> | null)?.longitude;
   return typeof lat === "number" && typeof lng === "number" ? [lng, lat] : null;
 }
