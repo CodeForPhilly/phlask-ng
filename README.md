@@ -158,6 +158,10 @@ allow = ['create', 'update']
 
 The real data repository ([CodeForPhilly/phlask-data](https://github.com/CodeForPhilly/phlask-data)) takes no suggestions until the same table is added to its `.gitsheets/resources.toml`, after its `[gitsheet.fields.providers]` table. Its `[gitsheet.geometry]` table, which this version of the data API ignores, can be removed in the same commit.
 
+### Until the data API is published
+
+`gitsheets` is the published 2.19.0. `gitsheets-api` with writes is not published yet, so `package.json` installs it from a tarball in `vendor-dev/`, which is gitignored and not in the repository: a fresh clone, and CI, cannot install it. Build the tarball from the API's pull request (JarvusInnovations/gitsheets#397) with `npm run build` then `npm pack` in its `packages/gitsheets-api`, copy it to `vendor-dev/gitsheets-api-0.0.0-dev.tgz`, and run `bun install`. When the API is published, set `gitsheets-api` to its version in `package.json`, run `bun install`, delete `vendor-dev/` and this section, and run the checks again. That swap replaces the branch's last commit, which holds everything temporary.
+
 ### The API on another origin
 
 The app calls the data API at `/api` on the origin it was loaded from. To build it for an API somewhere else, set `VITE_API_ORIGIN` when building (`VITE_API_ORIGIN=https://data.example.org bun run build` calls `https://data.example.org/api`). The data API sends no CORS headers, so that server would have to add them. Serving the app and the API from one origin, as `bun run start` does, needs none. The static site ignores the setting: it has no API.

@@ -25,7 +25,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "clsx": "^2.1.1",
     "fastify": "^5",
-    "gitsheets": "./vendor-dev/gitsheets-0.0.0-dev.tgz",
+    "gitsheets": "2.19.0",
     "gitsheets-api": "./vendor-dev/gitsheets-api-0.0.0-dev.tgz",
     "maplibre-gl": "^6.23.0",
     "react": "^19.3.1",
@@ -44,8 +44,5 @@
     "oxlint": "^1.98.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.3"
-  },
-  "overrides": {
-    "gitsheets": "./vendor-dev/gitsheets-0.0.0-dev.tgz"
   }
 }
