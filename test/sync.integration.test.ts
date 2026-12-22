@@ -27,6 +27,7 @@ import {
 } from "../server/data-sync.ts";
 import { SAMPLE_RESOURCES, buildSampleRepo } from "../server/sample-data.ts";
 import { readDataSettings } from "../server/settings.ts";
+import { serverSyncs } from "../src/lib/writes.ts";
 import { projectRoot } from "./support/devServer.ts";
 
 mkdirSync(path.join(projectRoot, ".data/test"), { recursive: true });
@@ -225,6 +226,16 @@ describe("sync off", () => {
     expect(gitCalls.length).toBe(callsBefore);
     expect((await copy.get(SYNC_PATH)).body).toEqual({ sync: "off" });
   });
+});
+
+test("the review screens can tell whether the server syncs", async () => {
+  const upstream = await newUpstream();
+  const on = await startCopy(upstream);
+  const off = await startCopy(upstream, { sync: false });
+  expect(await serverSyncs(undefined, on.server.url)).toBe(true);
+  expect(await serverSyncs(undefined, off.server.url)).toBe(false);
+  // Nothing there, or not the server: off.
+  expect(await serverSyncs(undefined, "http://127.0.0.1:9")).toBe(false);
 });
 
 describe("sync on: every write is pushed at once", () => {
