@@ -224,6 +224,47 @@ To go back to the sample data, delete the `PHLASK_DATA_UPSTREAM` variable and ru
 
 The workflow uses the key only to copy the data, with plain git, before it installs any packages, and deletes it straight after. It checks GitHub's identity against GitHub's published host keys, written into the workflow.
 
+## Run it as a container
+
+The app server (`bun run start`) also comes as one image: the built app and the data API on port 4174. The full rules are in [specs/deployment.md](specs/deployment.md).
+
+```bash
+docker build -t phlask-ng:dev .
+docker run --rm -p 127.0.0.1:4174:4174 -v phlask-ng-data:/data \
+  -e PHLASK_ALLOWED_HOSTS=localhost phlask-ng:dev
+```
+
+Then open <http://localhost:4174>. With no `PHLASK_DATA_UPSTREAM` it builds the invented sample data in the volume and serves that. It takes the same settings as a checkout ([Settings](#settings)), from the environment, and listens on every address inside the container (`HOST=0.0.0.0`).
+
+- **The volume holds everything that changes.** The data clone lives in `/data`, and every suggestion and accepted change is a commit in it. Nothing is pushed. Delete the volume and they are gone.
+- **Reviewing from outside the container is refused,** even from your own computer: a request through Docker's port arrives from Docker's network, not the container's loopback. To review, run the request inside the container (`docker exec`), or run the app from a checkout.
+- `/healthz` (the server answers) and `/readyz` (the data clone is readable) are for probes.
+
+**A private upstream** signs in with an SSH deploy key, mounted as a file:
+
+```bash
+docker run --rm -p 127.0.0.1:4174:4174 -v phlask-ng-data:/data \
+  -v "$PWD/keys:/etc/phlask-data-deploy-key:ro" \
+  -e PHLASK_DATA_UPSTREAM=git@github.com:CodeForPhilly/phlask-data.git \
+  -e PHLASK_DATA_SSH_KEY=/etc/phlask-data-deploy-key/id_ed25519 \
+  -e PHLASK_ALLOWED_HOSTS=localhost phlask-ng:dev
+```
+
+The key is used for nothing else, and GitHub's identity is checked against its published host keys, which ship in the image ([`server/github-known-hosts`](server/github-known-hosts)). For another host, mount a `known_hosts` file and point `PHLASK_DATA_SSH_KNOWN_HOSTS` at it. Make the key as for [the GitHub Pages deploy](#the-github-pages-deploy): a new pair for this alone, read-only.
+
+## Deploy
+
+[`deploy/kustomize/base/`](deploy/kustomize/base/) runs the image on Code for Philly's Kubernetes sandbox cluster: a Deployment, a Service, a 1 GiB volume and a ConfigMap. The cluster's own repository ([cfp-sandbox-cluster](https://github.com/CodeForPhilly/cfp-sandbox-cluster)) adds the namespace, the public host name and its route, pins a released image tag, and seals the deploy key. Pushing a tag `v*` publishes `ghcr.io/codeforphilly/phlask-ng:<tag>` ([`.github/workflows/container-publish.yml`](.github/workflows/container-publish.yml)).
+
+What a deployment needs to know, all in [specs/deployment.md](specs/deployment.md):
+
+- **One copy, one volume.** One replica, replaced by stopping the old pod first. The volume is the only copy of the suggestions and accepted changes; if it is lost, they are lost.
+- **Nobody can review through the public address.** Accept and reject need a request from the pod's own loopback. Someone with the namespace's `deployment-admin` role can `kubectl port-forward` to the pod and review at `http://localhost:<port>/review`; nobody else can. Moderator sign-in is later work.
+- **`PHLASK_ALLOWED_HOSTS` must name the public host**, or every request through the gateway is refused with `403`.
+- **The real data is private.** On the sample data the base needs nothing else. For the real data, set `PHLASK_DATA_UPSTREAM` and `PHLASK_DATA_SSH_KEY` in the ConfigMap and seal a Secret `phlask-data-deploy-key` with the key `id_ed25519`. Everyone who can reach the host can then read every record and every open suggestion.
+- **Reading is not limited.** Every map load and every review list is computed afresh, and nothing limits how often anyone asks. On 3,000 places the review list takes seconds of a core. The memory limit (768 MiB) keeps a burst from taking the node with it.
+- **The data does not update itself.** The clone is what the upstream held at first start. To bring in newer data: `kubectl exec deploy/phlask-ng -- bun scripts/data.ts pull`.
+
 ## Scripts
 
 | Command | What it does |
@@ -253,6 +294,7 @@ The workflow uses the key only to copy the data, with plain git, before it insta
 - An integration test that builds a sample data repository, starts the app's own dev server config and reads through the API client, as the map does. It also checks that `data:pull` brings in new data and that a copy bound to another branch serves that branch.
 - An integration test that builds the static site from the sample data and checks its files, its data stamp, and that the places file is exactly what `gitsheets query resources --format=geojson` prints. It also checks that the app reads the same places from the files as from the API.
 - An integration test for the app server (`bun run start`): its files, the `index.html` fallback, the API with the same rule, and the host check.
+- Unit tests for a deployment's settings (the deploy key, the SSH command it makes, credentials kept out of messages), the app server's health answers, and that the image and the Kubernetes base use the server's Bun version, port and health paths.
 - Three browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`, and one that suggests and reviews on a phone-sized screen. They check the map draws the expected number of places. The static one also checks the legend, a link to a place after a hard reload, the note in place of suggestions, and that nothing asks for the data API. The suggestion one sends a place by tapping the map, accepts it from the review screen and finds it on the map, rejects a suggested edit after it is refused under another host name, and shows a refusal by the data's own rule next to its field. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap. Set `SCREENSHOT_DIR` to keep the suggestion test's screenshots.
 
 Tests keep their data under `.data/test` and never touch your copy of the data.
@@ -263,9 +305,12 @@ The record types in `src/lib/contracts.gen.ts` are generated from the contracts 
 
 ```text
 bin/dev                 the one command
+Dockerfile              the app server's image (see Run it as a container)
+deploy/kustomize/base/  the Kubernetes base (see Deploy)
 contracts/              JSON Schema contracts for the records (source of truth)
 server/                 runs in Node or Bun, not the browser
   settings.ts           reads the data settings
+  github-known-hosts    GitHub's published SSH host keys, for a deploy key
   data-repo.ts          makes and updates this checkout's data copy
   authorize.ts          who may read, suggest, accept and reject
   app-server.ts         serves the build and the data API from one origin
@@ -304,7 +349,8 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 - Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places
 - Directions
-- A deployed server, and preview addresses for each push
+- A running deployment (the image and the base are ready; see [Deploy](#deploy)), and preview addresses for each push
+- Backups of a deployment's data volume
 - The shared regional basemap
 
 ## How this differs from the live app
