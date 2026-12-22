@@ -1,0 +1,185 @@
+// The settings a deployment adds (specs/deployment.md § Settings): the deploy
+// key for a private upstream, the SSH command built from it, and credentials
+// kept out of messages. All on invented addresses; nothing connects.
+
+import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { DataRepoError, ensureDataRepo } from "../server/data-repo.ts";
+import {
+  SettingsError,
+  gitSshCommand,
+  isSshAddress,
+  readDataSettings,
+  redactUrls,
+} from "../server/settings.ts";
+import { projectRoot } from "./support/devServer.ts";
+
+const root = "/work/phlask-ng";
+const sshUpstream = "git@github.com:CodeForPhilly/phlask-data.git";
+
+describe("the deploy key settings", () => {
+  test("unset: no SSH settings and no SSH command", () => {
+    const settings = readDataSettings({ PHLASK_DATA_UPSTREAM: sshUpstream }, root);
+    expect(settings.ssh).toBeNull();
+    expect(gitSshCommand(settings)).toBeNull();
+  });
+
+  test("a key defaults to GitHub's published host keys, shipped in the repo", () => {
+    const settings = readDataSettings(
+      { PHLASK_DATA_UPSTREAM: sshUpstream, PHLASK_DATA_SSH_KEY: "/etc/key/id_ed25519" },
+      root,
+    );
+    expect(settings.ssh).toEqual({
+      keyFile: "/etc/key/id_ed25519",
+      knownHostsFile: "/work/phlask-ng/server/github-known-hosts",
+    });
+  });
+
+  test("relative paths are taken from the project root", () => {
+    const settings = readDataSettings(
+      {
+        PHLASK_DATA_UPSTREAM: "ssh://git@data.example.org/phlask-data.git",
+        PHLASK_DATA_SSH_KEY: "keys/id",
+        PHLASK_DATA_SSH_KNOWN_HOSTS: "keys/known_hosts",
+      },
+      root,
+    );
+    expect(settings.ssh).toEqual({
+      keyFile: "/work/phlask-ng/keys/id",
+      knownHostsFile: "/work/phlask-ng/keys/known_hosts",
+    });
+  });
+
+  test("a key with no SSH upstream is refused, so it never goes unused", () => {
+    for (const upstream of [
+      undefined,
+      "https://github.com/CodeForPhilly/phlask-data.git",
+      "../d",
+    ]) {
+      expect(() =>
+        readDataSettings(
+          { PHLASK_DATA_UPSTREAM: upstream, PHLASK_DATA_SSH_KEY: "/etc/key/id_ed25519" },
+          root,
+        ),
+      ).toThrow(SettingsError);
+    }
+    expect(() =>
+      readDataSettings(
+        { PHLASK_DATA_UPSTREAM: sshUpstream, PHLASK_DATA_SSH_KNOWN_HOSTS: "/etc/known_hosts" },
+        root,
+      ),
+    ).toThrow(/without PHLASK_DATA_SSH_KEY/u);
+  });
+
+  test("SSH addresses", () => {
+    expect(isSshAddress(sshUpstream)).toBe(true);
+    expect(isSshAddress("ssh://git@github.com/CodeForPhilly/phlask-data.git")).toBe(true);
+    expect(isSshAddress("git+ssh://git@github.com/x/y.git")).toBe(true);
+    expect(isSshAddress("https://github.com/CodeForPhilly/phlask-data.git")).toBe(false);
+    expect(isSshAddress("file:///srv/data.git")).toBe(false);
+    expect(isSshAddress("/srv/data.git")).toBe(false);
+  });
+});
+
+describe("the SSH command", () => {
+  test("uses the key only, no config, no prompt, and checks the host key", () => {
+    const command =
+      gitSshCommand({ ssh: { keyFile: "/etc/key/id", knownHostsFile: "/etc/known_hosts" } }) ?? "";
+    expect(command).toContain("-F /dev/null");
+    expect(command).toContain("-o IdentitiesOnly=yes");
+    expect(command).toContain("-o BatchMode=yes");
+    expect(command).toContain("-o StrictHostKeyChecking=yes");
+    expect(command).not.toMatch(/StrictHostKeyChecking=(?:no|accept-new)/u);
+  });
+
+  // `ssh -G` prints the options it would use and connects to nothing. Git runs
+  // GIT_SSH_COMMAND through the shell, so this checks the quoting end to end,
+  // on paths with a space and a quote. ssh drops a key file that is not there,
+  // so the files exist (empty: nothing reads them).
+  test("survives the shell git runs it with", () => {
+    mkdirSync(path.join(projectRoot, ".data/test"), { recursive: true });
+    const scratch = mkdtempSync(path.join(projectRoot, ".data/test/ssh-command-"));
+    try {
+      const dir = path.join(scratch, "key dir");
+      mkdirSync(dir);
+      const keyFile = path.join(dir, "it's id");
+      const knownHostsFile = path.join(dir, "known hosts");
+      writeFileSync(keyFile, "", { mode: 0o600 });
+      writeFileSync(knownHostsFile, "");
+      const command = gitSshCommand({ ssh: { keyFile, knownHostsFile } }) ?? "";
+      const printed = execFileSync("sh", ["-c", `${command} -G data.example.invalid`], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const lines = printed.split("\n");
+      expect(lines.filter((line) => line.startsWith("identityfile "))).toEqual([
+        `identityfile ${keyFile}`,
+      ]);
+      expect(lines).toContain(`userknownhostsfile ${knownHostsFile}`);
+      expect(lines).toContain("globalknownhostsfile /dev/null");
+      expect(lines).toContain("stricthostkeychecking true");
+      expect(lines).toContain("batchmode yes");
+      expect(lines).toContain("identitiesonly yes");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("credentials stay out of messages", () => {
+  test("the user and password part of a URL is hidden", () => {
+    expect(
+      redactUrls(
+        "fatal: could not read from https://x-access-token:invented123@github.com/o/r.git",
+      ),
+    ).toBe("fatal: could not read from https://***@github.com/o/r.git");
+    expect(redactUrls("https://github.com/o/r.git and git@github.com:o/r.git")).toBe(
+      "https://github.com/o/r.git and git@github.com:o/r.git",
+    );
+  });
+
+  test("a missing key file stops the clone with the setting's name, before git runs", async () => {
+    mkdirSync(path.join(projectRoot, ".data/test"), { recursive: true });
+    const scratch = mkdtempSync(path.join(projectRoot, ".data/test/deploy-key-"));
+    try {
+      const settings = readDataSettings(
+        {
+          PHLASK_DATA_UPSTREAM: "git@data.example.invalid:phlask/data.git",
+          PHLASK_DATA_SSH_KEY: path.join(scratch, "missing-key"),
+          PHLASK_DATA_DIR: scratch,
+        },
+        projectRoot,
+      );
+      const attempt = ensureDataRepo(settings);
+      await expect(attempt).rejects.toThrow(DataRepoError);
+      await expect(attempt).rejects.toThrow(/PHLASK_DATA_SSH_KEY names .*missing-key/u);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  test("a clone failure shows the upstream without its credentials", async () => {
+    mkdirSync(path.join(projectRoot, ".data/test"), { recursive: true });
+    const scratch = mkdtempSync(path.join(projectRoot, ".data/test/redact-"));
+    try {
+      // A file:// address that does not exist: git fails at once, offline.
+      const settings = readDataSettings(
+        {
+          PHLASK_DATA_UPSTREAM: `file://someone:invented-secret@localhost${scratch}/nowhere.git`,
+          PHLASK_DATA_DIR: scratch,
+        },
+        projectRoot,
+      );
+      const message = await ensureDataRepo(settings).then(
+        () => "cloned",
+        (error: unknown) => String(error),
+      );
+      expect(message).toContain("Could not copy the data repository");
+      expect(message).not.toContain("invented-secret");
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});

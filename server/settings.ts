@@ -12,6 +12,9 @@ export const SAMPLE_REPO = "sample-data.git";
 
 export const DEFAULT_REF = "main";
 
+/** GitHub's published host keys, the default `PHLASK_DATA_SSH_KNOWN_HOSTS`, relative to the project root. */
+export const GITHUB_KNOWN_HOSTS = "server/github-known-hosts";
+
 export interface DataSettings {
   /** Absolute path of the app's checkout. */
   projectRoot: string;
@@ -27,6 +30,12 @@ export interface DataSettings {
   gitDir: string;
   /** Absolute path of the sample repository, used as the upstream when `upstream` is `null`. */
   sampleDir: string;
+  /**
+   * SSH sign-in for a private upstream (`PHLASK_DATA_SSH_KEY`,
+   * `PHLASK_DATA_SSH_KNOWN_HOSTS`), as absolute paths. `null` when no key is
+   * set: git then signs in as it otherwise would. See specs/deployment.md.
+   */
+  ssh: { keyFile: string; knownHostsFile: string } | null;
 }
 
 export class SettingsError extends Error {
@@ -36,6 +45,11 @@ export class SettingsError extends Error {
 /** `https://…`, `ssh://…`, `file://…`, or scp-like `git@host:owner/repo.git`. */
 function isUrl(value: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\/\//iu.test(value) || /^[\w.-]+@[\w.-]+:/u.test(value);
+}
+
+/** An address git reaches over SSH: `ssh://…`, `git+ssh://…`, or scp-like `git@host:…`. */
+export function isSshAddress(value: string): boolean {
+  return /^(?:git\+)?ssh:\/\//iu.test(value) || /^[\w.-]+@[\w.-]+:/u.test(value);
 }
 
 /**
@@ -87,13 +101,67 @@ export function readDataSettings(
     );
   }
 
+  const rawKey = env.PHLASK_DATA_SSH_KEY?.trim() ?? "";
+  const rawKnownHosts = env.PHLASK_DATA_SSH_KNOWN_HOSTS?.trim() ?? "";
+  let ssh: DataSettings["ssh"] = null;
+  if (rawKey !== "") {
+    if (upstream === null || !isSshAddress(upstream)) {
+      throw new SettingsError(
+        "PHLASK_DATA_SSH_KEY is set, but PHLASK_DATA_UPSTREAM is not an SSH address " +
+          "(such as git@github.com:CodeForPhilly/phlask-data.git), so the key would not be used. " +
+          "Set the upstream to its SSH address, or unset PHLASK_DATA_SSH_KEY.",
+      );
+    }
+    ssh = {
+      keyFile: path.resolve(projectRoot, rawKey),
+      knownHostsFile: path.resolve(projectRoot, rawKnownHosts || GITHUB_KNOWN_HOSTS),
+    };
+  } else if (rawKnownHosts !== "") {
+    throw new SettingsError(
+      "PHLASK_DATA_SSH_KNOWN_HOSTS is set without PHLASK_DATA_SSH_KEY, so it would not be used. " +
+        "Set the key too, or unset it.",
+    );
+  }
+
   return {
     projectRoot,
     upstream,
     ref,
     gitDir: path.join(dataDir, DATA_CLONE),
     sampleDir: path.join(dataDir, SAMPLE_REPO),
+    ssh,
   };
+}
+
+/** A value quoted for the shell git runs `GIT_SSH_COMMAND` with. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * The `GIT_SSH_COMMAND` for the settings' key, or `null` when none is set:
+ * that key only, no SSH config file, no prompts, and the host's key checked
+ * against the known-hosts file, never accepted unseen.
+ */
+export function gitSshCommand(settings: Pick<DataSettings, "ssh">): string | null {
+  if (settings.ssh === null) {
+    return null;
+  }
+  return [
+    "ssh",
+    "-F /dev/null",
+    `-i ${shellQuote(settings.ssh.keyFile)}`,
+    "-o IdentitiesOnly=yes",
+    "-o BatchMode=yes",
+    "-o StrictHostKeyChecking=yes",
+    `-o UserKnownHostsFile=${shellQuote(settings.ssh.knownHostsFile)}`,
+    "-o GlobalKnownHostsFile=/dev/null",
+  ].join(" ");
+}
+
+/** `https://user:secret@host/…` → `https://***@host/…`, anywhere in `text`. For logs and messages. */
+export function redactUrls(text: string): string {
+  return text.replaceAll(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/giu, "$1***@");
 }
 
 /** A short, path-free name for the data source, for logs and the app's footer. */
