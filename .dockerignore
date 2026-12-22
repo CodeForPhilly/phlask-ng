@@ -1,0 +1,30 @@
+# The build context: the sources `bun run build` reads (it type-checks
+# test/ and vite.config.ts too). Never the data, a build, packages or settings.
+
+# This checkout's data clone and test data: never in an image.
+.data
+
+# Settings, and anything local.
+.env
+.env.*
+!.env.example
+*.local
+
+# Built and installed in the image itself.
+node_modules
+dist
+dist-ssr
+
+# Not needed to build or run.
+.git
+.github
+.claude
+.agents
+.vscode
+.idea
+deploy
+plans
+specs
+*.md
+*.log
+.DS_Store

@@ -116,6 +116,8 @@ The static site (`vite build --mode static`) has no API, so it takes no suggesti
 
 `bun run start` serves the built app (`dist/`, from `bun run build`) and the data API at `/api` from one origin, with the same `authorize`. It reads the same data settings as the dev server and makes the data clone the same way. It listens on `127.0.0.1` at port `4174` unless `HOST` or `PORT` says otherwise. Any path that is not a file of the build and not under `/api` answers with the app's `index.html`, so links such as `/review/<id>` load.
 
+It also answers `/healthz` and `/readyz` for probes, under any `Host`, with no data. Running it in a container and on a cluster is [deployment.md](../deployment.md).
+
 ### Where the API is
 
 The app calls the API at `/api` on its own origin. `VITE_API_ORIGIN`, set when building in `api` mode, puts another origin in front (`https://data.example.org` makes it `https://data.example.org/api`). The API sends no CORS headers, so a separate origin works only once the server in front of it adds them; serving the app and the API from one origin, as `bun run start` does, needs none.

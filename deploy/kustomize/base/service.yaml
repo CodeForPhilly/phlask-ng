@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: phlask-ng
+  labels:
+    app.kubernetes.io/name: phlask-ng
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: phlask-ng
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

@@ -8,7 +8,13 @@
 import path from "node:path";
 import { DataRepoError, ensureDataRepo, pullDataRepo } from "../server/data-repo.ts";
 import { buildSampleRepo } from "../server/sample-data.ts";
-import { SettingsError, describeUpstream, readDataSettings } from "../server/settings.ts";
+import {
+  SettingsError,
+  describeUpstream,
+  gitSshCommand,
+  readDataSettings,
+  redactUrls,
+} from "../server/settings.ts";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const log = (line: string) => console.error(line);
@@ -16,6 +22,11 @@ const log = (line: string) => console.error(line);
 async function main(command: string | undefined, arg: string | undefined): Promise<void> {
   const settings = readDataSettings(process.env, projectRoot);
   const source = describeUpstream(settings);
+  // The deploy key, when one is set (specs/deployment.md § Settings), for every git command.
+  const sshCommand = gitSshCommand(settings);
+  if (sshCommand !== null) {
+    process.env.GIT_SSH_COMMAND = sshCommand;
+  }
 
   switch (command) {
     case "pull": {
@@ -31,7 +42,7 @@ async function main(command: string | undefined, arg: string | undefined): Promi
     case "status": {
       const repo = await ensureDataRepo(settings, log);
       log(`Data: ${source}, branch ${repo.ref}, commit ${repo.commit.slice(0, 7)}`);
-      log(`Clone: ${path.relative(projectRoot, repo.gitDir)} (from ${repo.upstream})`);
+      log(`Clone: ${path.relative(projectRoot, repo.gitDir)} (from ${redactUrls(repo.upstream)})`);
       return;
     }
     case "sample": {
