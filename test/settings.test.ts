@@ -79,3 +79,63 @@ describe("describeUpstream", () => {
     ).toBe("my-data");
   });
 });
+
+describe("the sync settings (specs/behaviors/sync.md § Settings)", () => {
+  const upstream = "git@github.com:CodeForPhilly/phlask-data.git";
+
+  test("off by default, and off when written so", () => {
+    expect(readDataSettings({}, root).sync).toBeNull();
+    expect(readDataSettings({ PHLASK_DATA_UPSTREAM: upstream }, root).sync).toBeNull();
+    expect(
+      readDataSettings({ PHLASK_DATA_UPSTREAM: upstream, PHLASK_DATA_SYNC: "off" }, root).sync,
+    ).toBeNull();
+  });
+
+  test("on: a fetch every 60 seconds unless the interval says otherwise", () => {
+    expect(
+      readDataSettings({ PHLASK_DATA_UPSTREAM: upstream, PHLASK_DATA_SYNC: "on" }, root).sync,
+    ).toEqual({ intervalMs: 60_000 });
+    expect(
+      readDataSettings(
+        {
+          PHLASK_DATA_UPSTREAM: upstream,
+          PHLASK_DATA_SYNC: " ON ",
+          PHLASK_DATA_SYNC_INTERVAL: "15",
+        },
+        root,
+      ).sync,
+    ).toEqual({ intervalMs: 15_000 });
+    expect(
+      readDataSettings(
+        { PHLASK_DATA_UPSTREAM: upstream, PHLASK_DATA_SYNC: "on", PHLASK_DATA_SYNC_INTERVAL: "0" },
+        root,
+      ).sync,
+    ).toEqual({ intervalMs: 0 });
+  });
+
+  test("a setting that would go unused, or a value it cannot read, stops the start", () => {
+    expect(() => readDataSettings({ PHLASK_DATA_SYNC: "on" }, root)).toThrow(
+      /PHLASK_DATA_UPSTREAM is not set/u,
+    );
+    expect(() =>
+      readDataSettings({ PHLASK_DATA_UPSTREAM: upstream, PHLASK_DATA_SYNC_INTERVAL: "60" }, root),
+    ).toThrow(/PHLASK_DATA_SYNC is not on/u);
+    for (const value of ["yes", "true", "1"]) {
+      expect(() =>
+        readDataSettings({ PHLASK_DATA_UPSTREAM: upstream, PHLASK_DATA_SYNC: value }, root),
+      ).toThrow(SettingsError);
+    }
+    for (const value of ["-5", "1.5", "1m", "soon"]) {
+      expect(() =>
+        readDataSettings(
+          {
+            PHLASK_DATA_UPSTREAM: upstream,
+            PHLASK_DATA_SYNC: "on",
+            PHLASK_DATA_SYNC_INTERVAL: value,
+          },
+          root,
+        ),
+      ).toThrow(/whole number of seconds/u);
+    }
+  });
+});

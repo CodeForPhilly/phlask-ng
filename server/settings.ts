@@ -15,6 +15,9 @@ export const DEFAULT_REF = "main";
 /** GitHub's published host keys, the default `PHLASK_DATA_SSH_KNOWN_HOSTS`, relative to the project root. */
 export const GITHUB_KNOWN_HOSTS = "server/github-known-hosts";
 
+/** Seconds between the sync's fetches when `PHLASK_DATA_SYNC_INTERVAL` is unset. */
+export const DEFAULT_SYNC_INTERVAL_SECONDS = 60;
+
 export interface DataSettings {
   /** Absolute path of the app's checkout. */
   projectRoot: string;
@@ -36,6 +39,11 @@ export interface DataSettings {
    * set: git then signs in as it otherwise would. See specs/deployment.md.
    */
   ssh: { keyFile: string; knownHostsFile: string } | null;
+  /**
+   * Syncing with the upstream (`PHLASK_DATA_SYNC`, `PHLASK_DATA_SYNC_INTERVAL`):
+   * `null` when off, the default. See specs/behaviors/sync.md.
+   */
+  sync: { intervalMs: number } | null;
 }
 
 export class SettingsError extends Error {
@@ -130,7 +138,46 @@ export function readDataSettings(
     gitDir: path.join(dataDir, DATA_CLONE),
     sampleDir: path.join(dataDir, SAMPLE_REPO),
     ssh,
+    sync: readSyncSettings(env, upstream),
   };
+}
+
+/** `PHLASK_DATA_SYNC` and `PHLASK_DATA_SYNC_INTERVAL`, each refused when it would go unused. */
+function readSyncSettings(
+  env: Record<string, string | undefined>,
+  upstream: string | null,
+): DataSettings["sync"] {
+  const rawSync = (env.PHLASK_DATA_SYNC?.trim() ?? "").toLowerCase();
+  const rawInterval = env.PHLASK_DATA_SYNC_INTERVAL?.trim() ?? "";
+  if (rawSync !== "" && rawSync !== "off" && rawSync !== "on") {
+    throw new SettingsError(
+      `PHLASK_DATA_SYNC is set to "${env.PHLASK_DATA_SYNC?.trim()}". Set it to "on" to push to ` +
+        `the data repository and follow it, or "off" (the default).`,
+    );
+  }
+  if (rawSync !== "on") {
+    if (rawInterval !== "") {
+      throw new SettingsError(
+        "PHLASK_DATA_SYNC_INTERVAL is set but PHLASK_DATA_SYNC is not on, so it would not be used. " +
+          "Set PHLASK_DATA_SYNC=on too, or unset it.",
+      );
+    }
+    return null;
+  }
+  if (upstream === null) {
+    throw new SettingsError(
+      "PHLASK_DATA_SYNC is on, but PHLASK_DATA_UPSTREAM is not set, so there is nothing to sync " +
+        "with (the sample data is built here). Set the upstream, or turn sync off.",
+    );
+  }
+  if (rawInterval !== "" && !/^\d+$/u.test(rawInterval)) {
+    throw new SettingsError(
+      `PHLASK_DATA_SYNC_INTERVAL is set to "${rawInterval}". Set it to a whole number of seconds ` +
+        `between fetches, such as 60, or 0 to fetch only at start and before an accept.`,
+    );
+  }
+  const seconds = rawInterval === "" ? DEFAULT_SYNC_INTERVAL_SECONDS : Number(rawInterval);
+  return { intervalMs: seconds * 1000 };
 }
 
 /** A value quoted for the shell git runs `GIT_SSH_COMMAND` with. */
