@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The phlask-ng app server on a cluster: specs/deployment.md.
+#
+# No Namespace, Gateway, HTTPRoute or host name: the cluster repository owns
+# them. It sets the namespace, pins the image tag below, and patches the
+# ConfigMap (PHLASK_ALLOWED_HOSTS at least). Each file also stands alone,
+# labels and selectors written in it, for a cluster repository that picks
+# files and composes its own kustomization.
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: phlask-ng
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+
+resources:
+  - configmap.yaml
+  - pvc.yaml
+  - service.yaml
+  - deployment.yaml
+
+images:
+  - name: ghcr.io/codeforphilly/phlask-ng
+    # The first release; the cluster repository pins its own.
+    newTag: v0.1.0

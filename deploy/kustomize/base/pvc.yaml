@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: phlask-ng-data
+  labels:
+    app.kubernetes.io/name: phlask-ng
+# The data clone, and with it the ONLY copy of every open suggestion and
+# every accepted change: the server commits here and never pushes. Losing this volume loses them all (specs/deployment.md § The data
+# folder). Hence a storage class that keeps the disk when the claim is deleted.
+#
+# 1Gi: the sample data's clone is under 1 MB; after 3,000 invented places
+# came in through 30 accepted suggestions, with 41 more open, it measured
+# 16 MB. Years of suggestions fit with room. Linode's smallest block volume
+# is 10 GB, so the class may provision more than this asks.
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: linode-block-storage-retain
+  resources:
+    requests:
+      storage: 1Gi

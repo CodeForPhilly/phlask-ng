@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phlask-ng-env
+  labels:
+    app.kubernetes.io/name: phlask-ng
+# The server's settings: specs/deployment.md § Settings. Nothing secret here.
+data:
+  HOST: "0.0.0.0"
+  PORT: "4174"
+  PHLASK_DATA_DIR: "/data"
+  # The public host name(s) the cluster routes here, comma-separated. Until the
+  # cluster repository sets it, every request through the gateway is refused
+  # with 403 (probes and kubectl port-forward still work). Naming a host gives
+  # requests under it no more than anonymous rights: read and suggest.
+  PHLASK_ALLOWED_HOSTS: ""
+  # Unset: the invented sample data, built in the volume. For the real data
+  # (private), set both of these and mount the phlask-data-deploy-key Secret:
+  #   PHLASK_DATA_UPSTREAM: "git@github.com:CodeForPhilly/phlask-data.git"
+  #   PHLASK_DATA_SSH_KEY: "/etc/phlask-data-deploy-key/id_ed25519"
+  # GitHub's host keys ship in the image; PHLASK_DATA_SSH_KNOWN_HOSTS points
+  # elsewhere for another host.
+  PHLASK_DATA_REF: "main"
