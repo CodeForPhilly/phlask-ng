@@ -26,6 +26,12 @@ export default defineConfig(async ({ command, mode }) => {
       console.error(
         `Data: ${dataSource}, branch ${repo.ref} at ${repo.commit.slice(0, 7)} (${path.relative(projectRoot, repo.gitDir)})`,
       );
+      if (settings.sync !== null) {
+        console.error(
+          "PHLASK_DATA_SYNC is on, but the dev server never pushes or fetches: sync is the app server's " +
+            "(bun run start). Suggestions here stay in this checkout's data clone.",
+        );
+      }
       if (repo.sample) {
         console.error(
           "Using invented sample records. Set PHLASK_DATA_UPSTREAM in .env to use real data.",

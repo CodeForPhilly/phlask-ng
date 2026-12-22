@@ -8,7 +8,8 @@
 //   are cached for good; everything else is revalidated.
 // - Anything else (a GET or HEAD): index.html, so /review/<id> loads.
 // - /healthz and /readyz: for probes, under any Host, with no data
-//   (specs/deployment.md § Health).
+//   (specs/deployment.md § Health). /syncz: the sync's state, the same way
+//   (specs/behaviors/sync.md § Status).
 //
 // Requests whose Host is not a loopback name, or a name in `allowedHosts`, are
 // refused, as Vite's dev server refuses them: a web page cannot read the data
@@ -23,6 +24,7 @@ import { createNodeHandler } from "gitsheets-api/node";
 import { API_PREFIX } from "../src/lib/config.ts";
 import { authorize, beforeWrite } from "./authorize.ts";
 import { branchTip } from "./data-repo.ts";
+import { type DataSync } from "./data-sync.ts";
 
 export const DEFAULT_PORT = 4174;
 export const DEFAULT_HOST = "127.0.0.1";
@@ -30,6 +32,8 @@ export const DEFAULT_HOST = "127.0.0.1";
 export const LIVE_PATH = "/healthz";
 /** Readiness: the data clone's branch resolves to a commit. */
 export const READY_PATH = "/readyz";
+/** The sync's state, as JSON: specs/behaviors/sync.md § Status. */
+export const SYNC_PATH = "/syncz";
 
 export interface AppServerOptions {
   /** The built app: dist/ from `bun run build`. */
@@ -43,6 +47,11 @@ export interface AppServerOptions {
   port?: number;
   /** Host names served besides localhost, 127.0.0.1 and [::1]. */
   allowedHosts?: readonly string[];
+  /**
+   * Sync with the upstream (PHLASK_DATA_SYNC=on): the API's writes go through
+   * it, its timer starts with the server and stops with it. Absent: off.
+   */
+  sync?: DataSync;
 }
 
 export interface AppServer {
@@ -91,9 +100,10 @@ async function answerHealth(
   response: ServerResponse,
   gitDir: string,
   branch: string,
+  sync: DataSync | undefined,
 ): Promise<boolean> {
   const pathname = (request.url ?? "/").split("?")[0];
-  if (pathname !== LIVE_PATH && pathname !== READY_PATH) {
+  if (pathname !== LIVE_PATH && pathname !== READY_PATH && pathname !== SYNC_PATH) {
     return false;
   }
   const head = request.method === "HEAD";
@@ -103,6 +113,15 @@ async function answerHealth(
   }
   if (pathname === LIVE_PATH) {
     send(response, 200, "ok", head);
+    return true;
+  }
+  if (pathname === SYNC_PATH) {
+    response.writeHead(200, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    response.end(head ? undefined : `${JSON.stringify(sync?.status() ?? { sync: "off" })}\n`);
     return true;
   }
   const ready = (await branchTip(gitDir, branch)) !== null;
@@ -143,15 +162,16 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const allowed = new Set((options.allowedHosts ?? []).map((name) => name.toLowerCase()));
   const served = (host: string | undefined) =>
     isLoopbackHost(host) || allowed.has(parseHost(host ?? "")?.name ?? "");
+  const backend = localBackend({ gitDir: options.gitDir, branch: options.branch, submodule: null });
   const api = await createNodeHandler({
     prefix: API_PREFIX,
-    backend: localBackend({ gitDir: options.gitDir, branch: options.branch, submodule: null }),
+    backend: options.sync === undefined ? backend : options.sync.wrap(backend),
     authorize,
     beforeWrite,
   });
 
   const server = createServer(async (request, response) => {
-    if (await answerHealth(request, response, options.gitDir, options.branch)) {
+    if (await answerHealth(request, response, options.gitDir, options.branch, options.sync)) {
       return;
     }
     if (!served(request.headers.host)) {
@@ -187,6 +207,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     server.once("error", reject);
     server.listen(options.port ?? DEFAULT_PORT, options.host ?? DEFAULT_HOST, () => resolve());
   });
+  options.sync?.start();
   const address = server.address() as AddressInfo;
   const shownHost = address.family === "IPv6" ? `[${address.address}]` : address.address;
   return {
@@ -197,6 +218,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         server.closeAllConnections();
       });
       await api.close();
+      await options.sync?.stop();
     },
   };
 }

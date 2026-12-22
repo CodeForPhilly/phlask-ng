@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import path from "node:path";
 import { DEFAULT_PORT, LIVE_PATH, READY_PATH } from "../server/app-server.ts";
 import { DataRepoError, ensureDataRepo } from "../server/data-repo.ts";
+import { classifyFailure } from "../server/data-sync.ts";
 import {
   SettingsError,
   gitSshCommand,
@@ -201,5 +202,48 @@ describe("the image and the base agree with the server", () => {
     expect(deployment).toContain(`path: ${READY_PATH}\n`);
     expect(deployment).toContain(`containerPort: ${DEFAULT_PORT}\n`);
     expect(read("deploy/kustomize/base/configmap.yaml")).toContain(`PORT: "${DEFAULT_PORT}"`);
+  });
+});
+
+describe("sync failures in plain words (specs/behaviors/sync.md § When pushing fails)", () => {
+  test("a key without write access, a protected branch, a read-only path", () => {
+    for (const message of [
+      "ERROR: The key you are authenticating with has been marked as read only. / fatal: Could not read from remote repository.",
+      "remote: Permission to CodeForPhilly/phlask-data.git denied to deploy key / fatal: unable to access",
+      "remote: error: GH006: Protected branch update failed for refs/heads/main. / ! [remote rejected] main -> main (protected branch hook declined)",
+      "error: remote unpack failed: unable to create temporary object directory / ! [remote rejected] (unpacker error)",
+    ]) {
+      expect(classifyFailure(message, "push")).toEqual({
+        problem: "the key cannot write",
+        oneBranch: false,
+      });
+    }
+  });
+
+  test("a refused key, an unknown host, an unreachable upstream, a moved branch", () => {
+    expect(classifyFailure("git@github.com: Permission denied (publickey).", "push").problem).toBe(
+      "the key was refused",
+    );
+    expect(classifyFailure("Host key verification failed.", "fetch").problem).toBe(
+      "the upstream's identity cannot be checked",
+    );
+    for (const message of [
+      "ssh: Could not resolve hostname github.com: Temporary failure in name resolution",
+      "timed out after 20 s",
+      "fatal: '/srv/gone.git' does not appear to be a git repository",
+    ]) {
+      expect(classifyFailure(message, "push")).toEqual({
+        problem: "the upstream cannot be reached",
+        oneBranch: false,
+      });
+    }
+    expect(classifyFailure(" ! [rejected]        main -> main (fetch first)", "push")).toEqual({
+      problem: "the upstream has changes the server has not fetched yet",
+      oneBranch: true,
+    });
+    expect(classifyFailure("something new", "push")).toEqual({
+      problem: "the push failed",
+      oneBranch: true,
+    });
   });
 });
