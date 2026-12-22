@@ -57,7 +57,7 @@ The server reads the settings it reads in a checkout ([README: Settings](../READ
 At start the server makes a bare clone of the upstream in `PHLASK_DATA_DIR` if there is none, and never fetches after that (as in a checkout). With no upstream it first builds the sample repository there. On a cluster the folder is a volume:
 
 - **Submissions and accepted changes exist only in this volume.** The API commits them to the clone and never pushes ([behaviors/suggestions.md § Publishing](behaviors/suggestions.md#publishing)).
-- **Losing the volume loses every open suggestion, every accepted change not yet pushed by a person, and the record of every rejection.** The next start clones the upstream again and serves it as it is upstream. With the sample data, the sample is rebuilt and nothing of value is lost.
+- **Losing the volume loses every open suggestion and every accepted change not yet pushed by a person.** The next start clones the upstream again and serves it as it is upstream. With the sample data, the sample is rebuilt and nothing of value is lost.
 - The clone shows the upstream as it was when the volume was first used. To bring in newer upstream data, a person runs `bun scripts/data.ts pull` in the container.
 - The volume holds the clone for one upstream. Pointing the deployment at another upstream stops the server at start with the advice to delete the clone, as in a checkout.
 - One writer: one replica, replaced by stopping the old pod before the new one starts (`Recreate`), on a `ReadWriteOnce` volume.
@@ -79,6 +79,7 @@ The rule is unchanged ([behaviors/suggestions.md § Who may do what](behaviors/s
 
 - **Through the public address, nobody can accept or reject.** Requests come through the cluster's gateway, from its address, under the public host name: both checks refuse them, and the review screen explains it. Moderator sign-in is later work.
 - **Someone who can `kubectl port-forward` to the pod, or `kubectl exec` into it, can.** Those requests arrive on the pod's own loopback. On the sandbox cluster that is whoever holds the namespace's `deployment-admin` role. That role is, for now, the only way to moderate a deployed copy.
+- **Reading is not limited, and it is not cheap.** Anyone who reaches the server can load the places and the list of open suggestions as often as they like, and both are computed afresh for every request. With 3,000 places and 40 open suggestions, one request for the list took about 5 seconds of a core, and 20 clients at once took the container to about 440 MiB. There is no rate limit or cache in front; the memory limit bounds the damage, and a pod that reaches it restarts with its volume intact.
 - `PHLASK_ALLOWED_HOSTS` must name the deployment's public host name, or every public request is refused with `403`. Naming it lets the server answer that name; it gives requests under it no more than anonymous rights.
 
 ### The Kubernetes base

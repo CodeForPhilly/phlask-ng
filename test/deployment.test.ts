@@ -4,8 +4,9 @@
 
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DEFAULT_PORT, LIVE_PATH, READY_PATH } from "../server/app-server.ts";
 import { DataRepoError, ensureDataRepo } from "../server/data-repo.ts";
 import {
   SettingsError,
@@ -181,5 +182,24 @@ describe("credentials stay out of messages", () => {
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
+  });
+});
+
+/** A file of this repository. */
+const read = (file: string) => readFileSync(path.join(projectRoot, file), "utf8");
+
+describe("the image and the base agree with the server", () => {
+  test("the Dockerfile builds on the Bun of .tool-versions", () => {
+    const bun = /^bun (\S+)$/mu.exec(read(".tool-versions"))?.[1];
+    expect(bun).toBeDefined();
+    expect(read("Dockerfile")).toContain(`ARG BUN_VERSION=${bun}\n`);
+  });
+
+  test("the probes ask the server's health paths on its port", () => {
+    const deployment = read("deploy/kustomize/base/deployment.yaml");
+    expect(deployment).toContain(`path: ${LIVE_PATH}\n`);
+    expect(deployment).toContain(`path: ${READY_PATH}\n`);
+    expect(deployment).toContain(`containerPort: ${DEFAULT_PORT}\n`);
+    expect(read("deploy/kustomize/base/configmap.yaml")).toContain(`PORT: "${DEFAULT_PORT}"`);
   });
 });
