@@ -130,3 +130,49 @@ test("refuses host names it was not told to serve", async () => {
   expect(rebound.status).toBe(403);
   expect((await call("/", { host: "PHLASK.example.org" })).status).toBe(200);
 });
+
+test("answers the probes under any host, with no data", async () => {
+  const answers = await Promise.all(
+    ["10.2.3.4:4174", "attacker.example", "127.0.0.1"].flatMap((host) => [
+      call("/healthz", { host }),
+      call("/readyz", { host }),
+    ]),
+  );
+  for (const answer of answers) {
+    expect(answer.status).toBe(200);
+    expect(answer.body).toBe("ok\n");
+    expect(answer.headers["cache-control"]).toBe("no-store");
+  }
+  const head = await call("/readyz?probe=1", { method: "HEAD", host: "10.2.3.4" });
+  expect(head.status).toBe(200);
+  expect(head.body).toBe("");
+  expect((await call("/healthz", { method: "POST", host: "10.2.3.4" })).status).toBe(405);
+  // Only those two paths skip the host check.
+  expect((await call("/healthz/x", { host: "10.2.3.4" })).status).toBe(403);
+});
+
+test("is not ready when the data clone cannot be read, and still live", async () => {
+  const gitDir = path.join(scratch, "gone.git");
+  await buildSampleRepo(gitDir, projectRoot);
+  const other = await startAppServer({
+    distDir: path.join(scratch, "dist"),
+    gitDir,
+    branch: "main",
+    port: 0,
+  });
+  try {
+    const url = new URL(other.url);
+    const get = async (pathname: string) => {
+      const response = await fetch(new URL(pathname, url));
+      return { status: response.status, body: await response.text() };
+    };
+    expect((await get("/readyz")).status).toBe(200);
+    rmSync(gitDir, { recursive: true, force: true });
+    const ready = await get("/readyz");
+    expect(ready.status).toBe(503);
+    expect(ready.body).not.toContain(scratch);
+    expect((await get("/healthz")).status).toBe(200);
+  } finally {
+    await other.stop();
+  }
+});

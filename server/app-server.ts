@@ -7,6 +7,8 @@
 // - A file of the build: that file. /assets/ files carry a content hash and
 //   are cached for good; everything else is revalidated.
 // - Anything else (a GET or HEAD): index.html, so /review/<id> loads.
+// - /healthz and /readyz: for probes, under any Host, with no data
+//   (specs/deployment.md § Health).
 //
 // Requests whose Host is not a loopback name, or a name in `allowedHosts`, are
 // refused, as Vite's dev server refuses them: a web page cannot read the data
@@ -20,9 +22,14 @@ import { isLoopbackHost, localBackend, parseHost } from "gitsheets-api";
 import { createNodeHandler } from "gitsheets-api/node";
 import { API_PREFIX } from "../src/lib/config.ts";
 import { authorize, beforeWrite } from "./authorize.ts";
+import { branchTip } from "./data-repo.ts";
 
 export const DEFAULT_PORT = 4174;
 export const DEFAULT_HOST = "127.0.0.1";
+/** Liveness: the server answers. Reads nothing. */
+export const LIVE_PATH = "/healthz";
+/** Readiness: the data clone's branch resolves to a commit. */
+export const READY_PATH = "/readyz";
 
 export interface AppServerOptions {
   /** The built app: dist/ from `bun run build`. */
@@ -67,9 +74,45 @@ function isFile(file: string): boolean {
   }
 }
 
-function send(response: ServerResponse, status: number, text: string): void {
-  response.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
-  response.end(`${text}\n`);
+function send(response: ServerResponse, status: number, text: string, head = false): void {
+  response.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  response.end(head ? undefined : `${text}\n`);
+}
+
+/**
+ * The probes' answers, before the host check: a probe names the pod's
+ * address. Neither carries data. `true` when the request was one of them.
+ */
+async function answerHealth(
+  request: IncomingMessage,
+  response: ServerResponse,
+  gitDir: string,
+  branch: string,
+): Promise<boolean> {
+  const pathname = (request.url ?? "/").split("?")[0];
+  if (pathname !== LIVE_PATH && pathname !== READY_PATH) {
+    return false;
+  }
+  const head = request.method === "HEAD";
+  if (request.method !== "GET" && !head) {
+    send(response, 405, "Method not allowed");
+    return true;
+  }
+  if (pathname === LIVE_PATH) {
+    send(response, 200, "ok", head);
+    return true;
+  }
+  const ready = (await branchTip(gitDir, branch)) !== null;
+  send(
+    response,
+    ready ? 200 : 503,
+    ready ? "ok" : "not ready: the data clone cannot be read",
+    head,
+  );
+  return true;
 }
 
 function serveFile(
@@ -107,7 +150,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     beforeWrite,
   });
 
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
+    if (await answerHealth(request, response, options.gitDir, options.branch)) {
+      return;
+    }
     if (!served(request.headers.host)) {
       send(
         response,
