@@ -73,7 +73,7 @@ Two hooks in [`server/authorize.ts`](../../server/authorize.ts) decide for every
 
 `beforeWrite` sees what a write would change, once its body is read: a submission whose changes touch any sheet but `resources` is refused with `403`. The data's policy already keeps other sheets from taking suggestions; this keeps the app's rule from depending on it.
 
-There are no accounts. A maintainer reviews by running the app on their own computer. The `Host` and `Origin` checks stop a web page the maintainer visits from accepting through their browser (DNS rebinding, cross-site posts). Behind a proxy on the same machine every connection is loopback, so the `Host` check is what refuses those; such a deployment needs its own rule before it is used.
+There are no accounts. A maintainer reviews by running the app on their own computer. With sync on ([sync.md](sync.md)), a maintainer who is not on the server's machine accepts by merging the suggestion's branch in the data repository, and rejects by deleting it ([sync.md § Accepting in the data repository](sync.md#accepting-in-the-data-repository)); the server's own rule is the same either way. The `Host` and `Origin` checks stop a web page the maintainer visits from accepting through their browser (DNS rebinding, cross-site posts). Behind a proxy on the same machine every connection is loopback, so the `Host` check is what refuses those; such a deployment needs its own rule before it is used.
 
 The app never sends a direct write (`POST /v0/records`).
 
@@ -102,7 +102,12 @@ When the data's resources sheet has no such table, the dev server says so when i
 
 ### Publishing
 
-The API commits to this checkout's data clone and never pushes. A submission, and an accepted change, stays in the clone until someone pushes it. Every commit names its author by a pseudonym at a no-reply address (`Anonymous`, `local-maintainer`) and carries nothing about the request.
+The API commits to the server's data clone. What happens next is the server's `PHLASK_DATA_SYNC` setting:
+
+- **Off** (the default, and always for the dev server and `vite preview`): nothing is pushed. A submission, and an accepted change, stays in the clone until someone pushes it.
+- **On** (the app server only): each submission's branch is pushed as soon as it is made; an accept pushes the data branch; a reject deletes the submission's branch on the upstream too. The server fetches the upstream at start and on a timer, so a suggestion merged or deleted in the data repository is accepted or rejected on the server as well. All of it is in [sync.md](sync.md).
+
+Every commit names its author by a pseudonym at a no-reply address (`Anonymous`, `local-maintainer`) and carries nothing about the request.
 
 ### The static site
 
@@ -116,7 +121,7 @@ The static site (`vite build --mode static`) has no API, so it takes no suggesti
 
 `bun run start` serves the built app (`dist/`, from `bun run build`) and the data API at `/api` from one origin, with the same `authorize`. It reads the same data settings as the dev server and makes the data clone the same way. It listens on `127.0.0.1` at port `4174` unless `HOST` or `PORT` says otherwise. Any path that is not a file of the build and not under `/api` answers with the app's `index.html`, so links such as `/review/<id>` load.
 
-It also answers `/healthz` and `/readyz` for probes, under any `Host`, with no data. Running it in a container and on a cluster is [deployment.md](../deployment.md).
+It also answers `/healthz` and `/readyz` for probes, and `/syncz` with the sync's state ([sync.md § Status](sync.md#status-syncz)), under any `Host`, with no data. Running it in a container and on a cluster is [deployment.md](../deployment.md).
 
 ### Where the API is
 

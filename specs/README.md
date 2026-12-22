@@ -7,6 +7,7 @@ The first features (the map, the data copy, the static demo) were built before t
 | Spec | What it covers |
 | --- | --- |
 | [behaviors/suggestions.md](behaviors/suggestions.md) | Suggesting a place or a correction, reviewing it, who may do what, the data's policy, spam, the static site |
+| [behaviors/sync.md](behaviors/sync.md) | Pushing every write to the data's upstream and following it (`PHLASK_DATA_SYNC`): what is pushed, accepting in the data repository, divergence, failures, `/syncz` |
 | [screens/suggest.md](screens/suggest.md) | The suggestion form on the map |
 | [screens/review.md](screens/review.md) | The review screens for maintainers |
 | [deployment.md](deployment.md) | The app server as a container image and a Kubernetes base: settings, the data volume, health, what a cluster does not protect |
