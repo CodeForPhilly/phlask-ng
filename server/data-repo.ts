@@ -62,7 +62,17 @@ function cloneFailure(settings: DataSettings, error: unknown): DataRepoError {
     `git said: ${detail.split("\n").join("\n  ")}`,
     "",
   ];
-  if (
+  if (/Host key verification failed/u.test(detail) && settings.ssh !== null) {
+    lines.push(
+      `The data repository's host is not in ${settings.ssh.knownHostsFile} (PHLASK_DATA_SSH_KNOWN_HOSTS),`,
+      "so its identity cannot be checked. Add the host's published keys to that file.",
+    );
+  } else if (/Permission denied \(publickey/u.test(detail) && settings.ssh !== null) {
+    lines.push(
+      "The key in PHLASK_DATA_SSH_KEY was refused. Check it is the private half of a deploy key",
+      "added to the data repository (Settings, Deploy keys).",
+    );
+  } else if (
     /could not read Username|Authentication failed|Repository not found|403|Permission denied/iu.test(
       detail,
     )
@@ -75,7 +85,7 @@ function cloneFailure(settings: DataSettings, error: unknown): DataRepoError {
     lines.push("Check that PHLASK_DATA_UPSTREAM in .env is right and that you are online.");
   }
   lines.push(
-    "To run the app on invented sample data instead, remove PHLASK_DATA_UPSTREAM from .env.",
+    "To run the app on invented sample data instead, remove PHLASK_DATA_UPSTREAM (from .env, or from the deployment's settings).",
   );
   return new DataRepoError(lines.join("\n"));
 }
