@@ -39,7 +39,7 @@ Asked by Chris Alfano, 2026-12-22: "there should be an option to turning on push
 3. **Sync**: `server/data-sync.ts`. Plain git against `origin` (the bare clone's own remote), a fetch into `refs/phlask-ng/fetched/…`, what was last seen in `refs/remotes/origin/…`, the three-way rules of the spec, pushes that only move forward, lease-guarded deletes, one lock shared with the API's writes (the backend is wrapped), a queue of passes, the status.
 4. **Server**: `startAppServer` takes the sync, wraps the backend, answers `/syncz`, fetches before an accept; `scripts/serve.ts` makes it and runs the first pass before listening; `data:pull` refuses with sync on; the dev server says it does not sync.
 5. **Review screens**: read `/syncz`; the note and the branch with sync on.
-6. **Tests** on local bare repositories as the upstream, with a hook that refuses anything but a fast-forward, and a spy on every git command.
+6. **Tests** on local bare repositories as the upstream, set to refuse anything but a fast-forward (`receive.denyNonFastForwards`), and a spy on every git command.
 7. **Deploy files, README, version** 0.2.0.
 
 ## Validation
