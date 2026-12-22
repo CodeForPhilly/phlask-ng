@@ -4,7 +4,10 @@ import {
   GeolocateControl,
   type MapLayerMouseEvent,
   Map as MapLibreMap,
+  type MapMouseEvent,
+  Marker,
   NavigationControl,
+  type PaddingOptions,
   setWorkerUrl,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -31,10 +34,24 @@ export interface MapFeatures {
   }[];
 }
 
+/** `[longitude, latitude]` */
+export type LngLat = [number, number];
+
 interface Props {
   features: MapFeatures;
   selectedPath: string | null;
   onSelect: (path: string) => void;
+  /**
+   * Picking mode, while the suggestion form is open: a click or tap anywhere
+   * sets the pin (instead of opening a place), and so does dragging the marker.
+   */
+  onPick?: (lngLat: LngLat) => void;
+  /** The pin to show as a draggable marker, or `null` for none. */
+  pin?: LngLat | null;
+  /** Where the map's middle is after every move, inside `padding`. */
+  onCenter?: (lngLat: LngLat) => void;
+  /** Space a panel covers, in pixels, so the middle is the middle of what shows. */
+  padding?: Partial<PaddingOptions>;
 }
 
 const SOURCE = "places";
@@ -147,17 +164,30 @@ function renderedPlaces(map: MapLibreMap): number {
   return total;
 }
 
-export function ResourceMap({ features, selectedPath, onSelect }: Props) {
+export function ResourceMap({
+  features,
+  selectedPath,
+  onSelect,
+  onPick,
+  pin,
+  onCenter,
+  padding,
+}: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const markerRef = useRef<Marker | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const onSelectRef = useRef(onSelect);
+  const onPickRef = useRef(onPick);
+  const onCenterRef = useRef(onCenter);
   const featuresRef = useRef(features);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
-  }, [onSelect]);
+    onPickRef.current = onPick;
+    onCenterRef.current = onCenter;
+  }, [onSelect, onPick, onCenter]);
 
   // Create the map once. The timer lets React's development double-mount
   // cancel a timer instead of building and tearing down a whole map.
@@ -185,9 +215,18 @@ export function ResourceMap({ features, selectedPath, onSelect }: Props) {
         "top-right",
       );
 
+      const reportCenter = () => {
+        const center = map.getCenter();
+        onCenterRef.current?.([center.lng, center.lat]);
+      };
       map.on("load", () => {
         addLayers(map, featuresRef.current);
         setReady(true);
+        reportCenter();
+      });
+      map.on("moveend", reportCenter);
+      map.on("click", (event: MapMouseEvent) => {
+        onPickRef.current?.([event.lngLat.lng, event.lngLat.lat]);
       });
       map.on("idle", () => {
         if (map.getSource(SOURCE)) {
@@ -197,7 +236,7 @@ export function ResourceMap({ features, selectedPath, onSelect }: Props) {
       map.on("click", CLUSTERS, async (event: MapLayerMouseEvent) => {
         const feature = event.features?.[0];
         const source = map.getSource<GeoJSONSource>(SOURCE);
-        if (!feature || !source || feature.geometry.type !== "Point") {
+        if (onPickRef.current || !feature || !source || feature.geometry.type !== "Point") {
           return;
         }
         const zoom = await source.getClusterExpansionZoom(feature.properties.cluster_id as number);
@@ -205,16 +244,16 @@ export function ResourceMap({ features, selectedPath, onSelect }: Props) {
       });
       map.on("click", POINTS, (event: MapLayerMouseEvent) => {
         const path = event.features?.[0]?.properties.path;
-        if (typeof path === "string") {
+        if (!onPickRef.current && typeof path === "string") {
           onSelectRef.current(path);
         }
       });
       for (const layer of [CLUSTERS, POINTS]) {
         map.on("mouseenter", layer, () => {
-          map.getCanvas().style.cursor = "pointer";
+          map.getCanvas().style.cursor = onPickRef.current ? "crosshair" : "pointer";
         });
         map.on("mouseleave", layer, () => {
-          map.getCanvas().style.cursor = "";
+          map.getCanvas().style.cursor = onPickRef.current ? "crosshair" : "";
         });
       }
     }, 0);
@@ -227,8 +266,59 @@ export function ResourceMap({ features, selectedPath, onSelect }: Props) {
         // The GL context was already gone.
       }
       mapRef.current = null;
+      markerRef.current = null;
     };
   }, []);
+
+  const picking = onPick !== undefined;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (ready && map) {
+      map.getCanvas().style.cursor = picking ? "crosshair" : "";
+    }
+  }, [picking, ready]);
+
+  // The pin: one draggable marker, moved to follow the form; brought into view when it is off screen.
+  const pinLng = pin?.[0];
+  const pinLat = pin?.[1];
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!ready || !map) {
+      return;
+    }
+    if (pinLng === undefined || pinLat === undefined) {
+      markerRef.current?.remove();
+      markerRef.current = null;
+      return;
+    }
+    if (!markerRef.current) {
+      const marker = new Marker({ draggable: true, color: "#dc2626" });
+      marker.getElement().setAttribute("aria-label", "The suggested place's pin");
+      marker.getElement().dataset.suggestionPin = "true";
+      marker.on("dragend", () => {
+        const at = marker.getLngLat();
+        onPickRef.current?.([at.lng, at.lat]);
+      });
+      markerRef.current = marker;
+    }
+    markerRef.current.setLngLat([pinLng, pinLat]).addTo(map);
+    if (!map.getBounds().contains([pinLng, pinLat])) {
+      map.easeTo({ center: [pinLng, pinLat], zoom: Math.max(map.getZoom(), 15) });
+    }
+  }, [pinLng, pinLat, ready]);
+
+  const padTop = padding?.top ?? 0;
+  const padRight = padding?.right ?? 0;
+  const padBottom = padding?.bottom ?? 0;
+  const padLeft = padding?.left ?? 0;
+  useEffect(() => {
+    if (ready) {
+      mapRef.current?.easeTo({
+        padding: { top: padTop, right: padRight, bottom: padBottom, left: padLeft },
+        duration: 0,
+      });
+    }
+  }, [padTop, padRight, padBottom, padLeft, ready]);
 
   useEffect(() => {
     featuresRef.current = features;
@@ -262,8 +352,13 @@ export function ResourceMap({ features, selectedPath, onSelect }: Props) {
       ref={container}
       className="h-full w-full"
       role="region"
-      aria-label="Map of places. Choose a point to see its details."
+      aria-label={
+        picking
+          ? "Map. Choose a spot to put the suggested place's pin there."
+          : "Map of places. Choose a point to see its details."
+      }
       data-map-ready={ready ? "true" : "false"}
+      data-picking={picking ? "true" : "false"}
     />
   );
 }

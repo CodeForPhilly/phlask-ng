@@ -37,9 +37,23 @@ export interface ResourceFeatures {
   features: {
     type: "Feature";
     id: string;
-    geometry: { type: "Point"; coordinates: [number, number] } | null;
+    /** A `Point` for a place gitsheets could locate; typed as any GeoJSON geometry, as the client types it. */
+    geometry: { type: string; coordinates?: unknown } | null;
     properties: Resource;
   }[];
+}
+
+/** `[longitude, latitude]` from a GeoJSON point, or `null` for anything else. */
+function pointOf(
+  geometry: ResourceFeatures["features"][number]["geometry"],
+): [number, number] | null {
+  if (geometry?.type !== "Point" || !Array.isArray(geometry.coordinates)) {
+    return null;
+  }
+  const [longitude, latitude] = geometry.coordinates as unknown[];
+  return typeof longitude === "number" && typeof latitude === "number"
+    ? [longitude, latitude]
+    : null;
 }
 
 /** The places, in the order gitsheets wrote them, keyed by the path gitsheets gave each one. */
@@ -47,6 +61,6 @@ export function placesOf(collection: ResourceFeatures): Place[] {
   return collection.features.map((feature) => ({
     path: feature.id,
     resource: feature.properties,
-    coordinates: feature.geometry?.coordinates ?? null,
+    coordinates: pointOf(feature.geometry),
   }));
 }

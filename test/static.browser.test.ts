@@ -121,6 +121,32 @@ test(
   60_000,
 );
 
+test(
+  "suggesting says it is not available here, and a place offers no edit",
+  () =>
+    report(async () => {
+      const { page: p } = page();
+      const details = await p.evaluate<string>(`document.querySelector("aside").innerText`);
+      expect(details).not.toContain("Suggest an edit");
+      await p.evaluate(`document.querySelector('[aria-label="Close details"]').click()`);
+      await p.waitFor(`document.querySelector("#place-heading") === null`);
+      await p.evaluate(
+        `[...document.querySelectorAll("button")].find((b) => b.textContent === "Suggest a place").click()`,
+      );
+      const note = await p.waitFor<string>(
+        `document.querySelector("[data-static-note]")?.innerText`,
+      );
+      expect(note).toContain("Suggestions are not available on this static preview.");
+      expect(await p.evaluate<boolean>(`document.querySelector("form") === null`)).toBe(true);
+      expect(
+        await p.evaluate<boolean>(
+          `[...document.querySelectorAll("a")].some((a) => a.textContent === "Review suggestions")`,
+        ),
+      ).toBe(false);
+    }),
+  60_000,
+);
+
 // Checked against the requests the page itself made (Chrome's own log, workers included),
 // not against everything the server received: any program on the machine can connect to
 // a new local port. On one developer host a port-watching service sent `GET /` to each new

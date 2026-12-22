@@ -5,6 +5,7 @@
 import Fastify from "fastify";
 import { gitsheetsApi, localBackend } from "gitsheets-api";
 import { type Client, createClient } from "gitsheets-api/client";
+import { authorize, beforeWrite } from "../../server/authorize.ts";
 
 export async function withApi<T>(
   binding: { gitDir: string; branch: string },
@@ -14,6 +15,8 @@ export async function withApi<T>(
   await app.register(gitsheetsApi, {
     prefix: "/api",
     backend: localBackend({ gitDir: binding.gitDir, branch: binding.branch, submodule: null }),
+    authorize,
+    beforeWrite,
   });
   await app.ready();
   const inject = async (input: string | URL | Request): Promise<Response> => {

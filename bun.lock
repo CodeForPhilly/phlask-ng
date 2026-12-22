@@ -8,8 +8,8 @@
         "@tailwindcss/vite": "^4.3.5",
         "clsx": "^2.1.1",
         "fastify": "^5",
-        "gitsheets": "2.18.0",
-        "gitsheets-api": "2.18.0-rc.1",
+        "gitsheets": "2.20.1",
+        "gitsheets-api": "2.20.1",
         "maplibre-gl": "^6.23.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
@@ -51,19 +51,19 @@
 
     "@fastify/swagger": ["@fastify/swagger@9.10.0", "", { "dependencies": { "fastify-plugin": "^6.0.0", "json-schema-resolver": "^3.0.0", "openapi-types": "^12.1.3", "rfdc": "^1.3.1", "yaml": "^2.4.2" } }, "sha512-29BHpYYAApaxRmdi/yFFmVNihO//RpNl2OkJmkAKsThioo/j4E110DwWDCzje75NlHS/n0YsbnJt7boJfJG4dA=="],
 
-    "@gitsheets/core-napi": ["@gitsheets/core-napi@0.14.0", "", { "optionalDependencies": { "@gitsheets/core-napi-darwin-arm64": "0.14.0", "@gitsheets/core-napi-darwin-x64": "0.14.0", "@gitsheets/core-napi-linux-arm64-gnu": "0.14.0", "@gitsheets/core-napi-linux-x64-gnu": "0.14.0", "@gitsheets/core-napi-linux-x64-musl": "0.14.0", "@gitsheets/core-napi-win32-x64-msvc": "0.14.0" } }, "sha512-Fyterr9eYt9jot0RtTkkvsMXVI5QBFfoTatVI3A1OX54bAH/xTQny7bbSnTkgOlDnmIoYLns5WldiVQ024HKig=="],
+    "@gitsheets/core-napi": ["@gitsheets/core-napi@0.16.0", "", { "optionalDependencies": { "@gitsheets/core-napi-darwin-arm64": "0.16.0", "@gitsheets/core-napi-darwin-x64": "0.16.0", "@gitsheets/core-napi-linux-arm64-gnu": "0.16.0", "@gitsheets/core-napi-linux-x64-gnu": "0.16.0", "@gitsheets/core-napi-linux-x64-musl": "0.16.0", "@gitsheets/core-napi-win32-x64-msvc": "0.16.0" } }, "sha512-82hybLgLHUM+zG5dCa/o+fodI5zxx3of61psh83igF5t+Ph0tOop87PfVhWjPqyMQwqCo1PBiW6UPCdSE19PDQ=="],
 
-    "@gitsheets/core-napi-darwin-arm64": ["@gitsheets/core-napi-darwin-arm64@0.14.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-L3qxU4ClELOtRFtTqDM6Uk+j6plmZStpMzbkfqBMqqPloFocMnZUMrEeeTw9R3K7u3bQlIavhr+g8v5gwGMbIQ=="],
+    "@gitsheets/core-napi-darwin-arm64": ["@gitsheets/core-napi-darwin-arm64@0.16.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-Ob+JyoIkuo7TRRgWXwpgbSqD2mwAHhJaRtP79NNZaK8DwmL5S0G/S1lWeTS64JeN1CEhce/Ho67ueJq16SjoXg=="],
 
-    "@gitsheets/core-napi-darwin-x64": ["@gitsheets/core-napi-darwin-x64@0.14.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-FdUbm16+QHv0pmfEWepDvOm5WlY29qGPVcrOfO30kGuaYSFRnLqRfSlAtCnDQSfTqvA/zbq8wNJZmwtFlJchkA=="],
+    "@gitsheets/core-napi-darwin-x64": ["@gitsheets/core-napi-darwin-x64@0.16.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-/j247Sx5Uo38wZAu6/2YC56vg05rAFM6ZoK0xbIn08DRycnixZHrgffKpxrTjRI6JKwkDJjJeqXuwAb+Glrejg=="],
 
-    "@gitsheets/core-napi-linux-arm64-gnu": ["@gitsheets/core-napi-linux-arm64-gnu@0.14.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-fSi3wj6aDVX6CDMiQL2mEuuYr/rSYKhvX9D/rsP92cCrGsBZ9fXehX7ybCOKnLJ3eRcylb/EFLT4ceGFcPTDOg=="],
+    "@gitsheets/core-napi-linux-arm64-gnu": ["@gitsheets/core-napi-linux-arm64-gnu@0.16.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-CLyCobu+ZjymZsCqtHtbRQcITpST3wdZl2Z/keLJKyw5pJXrEI0vGlRxLh0DRu7QhlEiBwgj6VOl91Hlo2a8rQ=="],
 
-    "@gitsheets/core-napi-linux-x64-gnu": ["@gitsheets/core-napi-linux-x64-gnu@0.14.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-rImd7Jr/VzIRlh7qxQKMZEECSpAQU9zkdnSDUiXdGcJBXlPzlj2bNsoi6k6h5ChEtgC7l6aI1ShkUW/OWGSrEA=="],
+    "@gitsheets/core-napi-linux-x64-gnu": ["@gitsheets/core-napi-linux-x64-gnu@0.16.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-ourUSySPix01A4N8NyDMKXZzjylzd7uy6tQdqmywoT/oF8XmKz8FExl3wGBc1qK5m7SpTMZop2xJqJzeaU97Vw=="],
 
-    "@gitsheets/core-napi-linux-x64-musl": ["@gitsheets/core-napi-linux-x64-musl@0.14.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-ImdSqK5qrUcQj5UNNl0+MAApQsQJs94BhifuJY5vbc8ymweSg69bzGggHOMAN7sa61XBSiTfRmd7k96cN+cLwQ=="],
+    "@gitsheets/core-napi-linux-x64-musl": ["@gitsheets/core-napi-linux-x64-musl@0.16.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-xZ5EiT5l8mF2iqxMYisgDwtV1eXjz9Oicmmg3/tYfuxzSVh3gVo5LqvoYVTQz0R7y1OOGHD0pIV2owrwih4/hQ=="],
 
-    "@gitsheets/core-napi-win32-x64-msvc": ["@gitsheets/core-napi-win32-x64-msvc@0.14.0", "", { "os": "win32", "cpu": "x64" }, "sha512-jWofLhU3PvH0kq4lU4W1bpXsApsVPNaBopS0ixYgfMSxDy47blwje/cr3+sxacrpgknUi85+Qx5wu6ztXUCwbQ=="],
+    "@gitsheets/core-napi-win32-x64-msvc": ["@gitsheets/core-napi-win32-x64-msvc@0.16.0", "", { "os": "win32", "cpu": "x64" }, "sha512-M9PNR4DIdps43fMHsspkTnfLVhb3QDi0k1Srz1yzQ0ywqNkxAcRVyzMXa0Teb0VAOwUeqz1MOXfNaqrJiIrtHQ=="],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 
@@ -359,9 +359,9 @@
 
     "get-east-asian-width": ["get-east-asian-width@1.7.0", "", {}, "sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q=="],
 
-    "gitsheets": ["gitsheets@2.18.0", "", { "dependencies": { "@gitsheets/core-napi": "^0.14.0", "csv-parse": "^7.0.2", "csv-stringify": "^6.7.0", "rfc6902": "^5.2.0", "yargs": "^18.0.0" }, "bin": { "git-sheet": "bin/gitsheets", "gitsheets": "bin/gitsheets" } }, "sha512-4D70ESIW9eK9jgIvIBXQ7d62Y20mn0M5vSvEPHHwT3Mm68tVxPyFuo9NOVVB4q/XIAFEIjBCTim8U6M0OK/PCw=="],
+    "gitsheets": ["gitsheets@2.20.1", "", { "dependencies": { "@gitsheets/core-napi": "^0.16.0", "csv-parse": "^7.0.2", "csv-stringify": "^6.7.0", "rfc6902": "^5.2.0", "yargs": "^18.0.0" }, "bin": { "git-sheet": "bin/gitsheets", "gitsheets": "bin/gitsheets" } }, "sha512-BcLQED5E8L7Ux5O3e6kxylMq1fISdosHd1uyeLMQoRILeaOy38l7O5hJRkg0L7QC4FGmlJiqT0G271YAw9v8+g=="],
 
-    "gitsheets-api": ["gitsheets-api@2.18.0-rc.1", "", { "dependencies": { "@fastify/multipart": "^10.1.10", "@fastify/swagger": "^9.10.0", "gitsheets": "^2.17.0" }, "peerDependencies": { "fastify": "^5", "vite": ">=6" }, "optionalPeers": ["vite"], "bin": { "gitsheets-api": "dist/bin/gitsheets-api.js" } }, "sha512-6MAYd7lhFZu3DCBlv4HW+28RPRnv+Zmvr89FvLdqzNJyYcycMUBnzUQ9KD8PqVr7ecYcHs+MepSSCOTMnmKX5g=="],
+    "gitsheets-api": ["gitsheets-api@2.20.1", "", { "dependencies": { "@fastify/multipart": "^10.1.10", "@fastify/swagger": "^9.10.0", "gitsheets": "^2.20.1" }, "peerDependencies": { "fastify": "^5", "vite": ">=6" }, "optionalPeers": ["vite"], "bin": { "gitsheets-api": "dist/bin/gitsheets-api.js" } }, "sha512-OqOQlzNhYcGhPjTaP4oPEJLNHlE/cSGRR9CWcf17rFG8+3uTpVW81AQMO1OOE4pisNv3wSZOXnBBX39RwWdPdw=="],
 
     "gl-matrix": ["gl-matrix@3.4.4", "", {}, "sha512-latSnyDNt/8zYUB6VIJ6PCh2jBjJX6gnDsoCZ7LyW7GkqrD51EWwa9qCoGixj8YqBtETQK/xY7OmpTF8xz1DdQ=="],
 

@@ -81,9 +81,13 @@ export class Page {
       expression,
       awaitPromise: true,
       returnByValue: true,
-    })) as { result: { value: T }; exceptionDetails?: { text: string } };
+    })) as {
+      result: { value: T };
+      exceptionDetails?: { text: string; exception?: { description?: string } };
+    };
     if (result.exceptionDetails) {
-      throw new Error(`In the page: ${result.exceptionDetails.text}`);
+      const { text, exception } = result.exceptionDetails;
+      throw new Error(`In the page: ${exception?.description ?? text}`);
     }
     return result.result.value;
   }
@@ -121,6 +125,14 @@ export class Page {
       deviceScaleFactor: 1,
       mobile,
     });
+  }
+
+  /** A mouse click at a point of the viewport, as a person's would arrive. */
+  async click(x: number, y: number): Promise<void> {
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      // oxlint-disable-next-line no-await-in-loop -- the events must arrive in order
+      await this.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    }
   }
 
   /** A PNG of the viewport. */
