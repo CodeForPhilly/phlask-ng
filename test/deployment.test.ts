@@ -203,6 +203,13 @@ describe("the image and the base agree with the server", () => {
     expect(deployment).toContain(`containerPort: ${DEFAULT_PORT}\n`);
     expect(read("deploy/kustomize/base/configmap.yaml")).toContain(`PORT: "${DEFAULT_PORT}"`);
   });
+
+  test("the base keeps sync off, with an example of turning it on", () => {
+    const configmap = read("deploy/kustomize/base/configmap.yaml");
+    const set = configmap.split("\n").filter((line) => /^\s+PHLASK_DATA_SYNC/u.test(line));
+    expect(set).toEqual([]);
+    expect(configmap).toContain('#   PHLASK_DATA_SYNC: "on"');
+  });
 });
 
 describe("sync failures in plain words (specs/behaviors/sync.md § When pushing fails)", () => {
