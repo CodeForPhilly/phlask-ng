@@ -1,0 +1,50 @@
+name: "Container: Publish Image"
+
+# Builds the app server's image (Dockerfile) and pushes it to GHCR as
+# ghcr.io/codeforphilly/phlask-ng:<tag> when a tag v* is pushed. Only that
+# tag: a published tag always names one build, and the cluster pins it
+# (specs/deployment.md § Publishing the image). Nothing else publishes it.
+#
+# GitHub-hosted runners and the cluster's nodes are both amd64.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: "container-publish-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  container-publish:
+    name: Build and Push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Login to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image address
+        run: |
+          DOCKER_IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          DOCKER_TAG="${GITHUB_REF#refs/tags/}"
+          echo "DOCKER_IMAGE=${DOCKER_IMAGE}" >> "$GITHUB_ENV"
+          echo "DOCKER_TAG=${DOCKER_TAG}" >> "$GITHUB_ENV"
+          echo "Publishing ${DOCKER_IMAGE}:${DOCKER_TAG}"
+
+      - name: Build image
+        run: docker build --tag "${DOCKER_IMAGE}:${DOCKER_TAG}" .
+
+      - name: Push the tag
+        run: docker push "${DOCKER_IMAGE}:${DOCKER_TAG}"
