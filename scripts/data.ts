@@ -30,6 +30,15 @@ async function main(command: string | undefined, arg: string | undefined): Promi
 
   switch (command) {
     case "pull": {
+      if (settings.sync !== null) {
+        // Another process moving the clone's branches under the server is not safe.
+        log(
+          "PHLASK_DATA_SYNC is on, so the app server fetches the upstream by itself " +
+            "(specs/behaviors/sync.md). data:pull does nothing with sync on; restart the server to fetch now.",
+        );
+        process.exitCode = 1;
+        return;
+      }
       const { repo, before, outcome } = await pullDataRepo(settings, log);
       const short = repo.commit.slice(0, 7);
       if (before !== null && before !== repo.commit) {

@@ -147,7 +147,18 @@ test("answers the probes under any host, with no data", async () => {
   expect(head.status).toBe(200);
   expect(head.body).toBe("");
   expect((await call("/healthz", { method: "POST", host: "10.2.3.4" })).status).toBe(405);
-  // Only those two paths skip the host check.
+  // With sync off, /syncz says so, under any host too, and carries nothing else.
+  const syncs = await Promise.all(
+    ["10.2.3.4:4174", "attacker.example"].map((host) => call("/syncz", { host })),
+  );
+  for (const sync of syncs) {
+    expect(sync.status).toBe(200);
+    expect(JSON.parse(sync.body)).toEqual({ sync: "off" });
+    expect(sync.headers["content-type"]).toBe("application/json");
+    expect(sync.headers["cache-control"]).toBe("no-store");
+  }
+  expect((await call("/syncz", { method: "HEAD", host: "10.2.3.4" })).body).toBe("");
+  // Only those paths skip the host check.
   expect((await call("/healthz/x", { host: "10.2.3.4" })).status).toBe(403);
 });
 

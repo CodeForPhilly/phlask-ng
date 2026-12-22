@@ -137,3 +137,31 @@ export function writeFailure(error: unknown): string {
   }
   return "Your suggestion could not be sent. Check your connection and try again.";
 }
+
+/** Where the server says whether it syncs with the data repository (specs/behaviors/sync.md § Status). */
+export const SYNC_PATH = "/syncz";
+
+/**
+ * Whether the server pushes to the data repository and follows it, so a
+ * suggestion can be accepted there too. `false` whenever it cannot tell: the
+ * dev server answers the path with the app's page, and another origin sends
+ * no CORS headers.
+ */
+export async function serverSyncs(
+  signal?: AbortSignal,
+  origin: string | undefined = import.meta.env.VITE_API_ORIGIN,
+): Promise<boolean> {
+  try {
+    const response = await fetch(`${(origin ?? "").replace(/\/+$/u, "")}${SYNC_PATH}`, {
+      signal,
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) {
+      return false;
+    }
+    const body = (await response.json()) as { sync?: unknown };
+    return body.sync === "on";
+  } catch {
+    return false;
+  }
+}

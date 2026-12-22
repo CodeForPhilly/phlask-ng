@@ -16,12 +16,36 @@ import {
   listSubmissions,
   loadSubmission,
   rejectSubmission,
+  serverSyncs,
 } from "@/lib/writes.ts";
 import { cn } from "@/lib/utils.ts";
 
 /** What the server says when someone not at its computer tries to accept or reject. */
 export const REVIEW_NEEDS_LOCAL =
   "Reviewing needs a maintainer running the app on their own computer for now. This server only lets someone on the computer it runs on accept or reject suggestions.";
+
+/** With sync on, said after the note on the list (specs/screens/review.md). */
+export const ACCEPT_IN_REPOSITORY =
+  "A maintainer can also accept one by merging its branch in the data repository, or reject it by deleting the branch.";
+
+/** With sync on, said after a refusal to accept or reject. */
+export const ACCEPT_THIS_IN_REPOSITORY =
+  "You can also accept this suggestion by merging its branch in the data repository, or reject it by deleting the branch.";
+
+/** Whether the server syncs with the data repository; `false` until it says so. */
+function useServerSyncs(): boolean {
+  const [syncs, setSyncs] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void serverSyncs(controller.signal).then((on) => {
+      if (!controller.signal.aborted) {
+        setSyncs(on);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+  return syncs;
+}
 
 type Load<T> =
   | { status: "loading" }
@@ -105,6 +129,7 @@ const MAINTAINERS_NOTE =
 
 export function ReviewListPage() {
   const [state, retry] = useLoad<SubmissionsBody>(listSubmissions);
+  const syncs = useServerSyncs();
   return (
     <Shell
       title="Suggestions to review"
@@ -114,7 +139,10 @@ export function ReviewListPage() {
         </Link>
       }
     >
-      <p className="mt-1 text-sm text-muted-foreground">{MAINTAINERS_NOTE}</p>
+      <p className="mt-1 text-sm text-muted-foreground" data-review-note>
+        {MAINTAINERS_NOTE}
+        {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
+      </p>
       {state.status === "loading" && (
         <p role="status" className="mt-4">
           Loading suggestions…
@@ -253,11 +281,11 @@ function CheckSummary({ check }: { check: Detail["check"] }) {
   );
 }
 
-function decisionFailure(error: unknown): string {
+function decisionFailure(error: unknown, syncs: boolean): string {
   if (error instanceof GitsheetsApiError) {
     switch (error.code) {
       case "not_authorized":
-        return REVIEW_NEEDS_LOCAL;
+        return syncs ? `${REVIEW_NEEDS_LOCAL} ${ACCEPT_THIS_IN_REPOSITORY}` : REVIEW_NEEDS_LOCAL;
       case "merge_conflict":
         return "Another change to the same fields was accepted since this suggestion was made, so it cannot be accepted. Reject it.";
       case "validation_failed":
@@ -283,6 +311,7 @@ export function ReviewDetailPage() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [decided, setDecided] = useState<Decided | null>(null);
+  const syncs = useServerSyncs();
 
   async function decide(event: FormEvent, action: "accept" | "reject") {
     event.preventDefault();
@@ -303,7 +332,7 @@ export function ReviewDetailPage() {
         setDecided({ status: "rejected" });
       }
     } catch (error) {
-      setFailure(decisionFailure(error));
+      setFailure(decisionFailure(error, syncs));
       if (!(error instanceof GitsheetsApiError && error.code === "not_authorized")) {
         retry();
       }
@@ -361,6 +390,12 @@ export function ReviewDetailPage() {
     <Shell title={detail.subject} back={back}>
       <p className="mt-1 text-sm text-muted-foreground">
         Sent {when(detail.created)} · number <code>{detail.id}</code>
+        {syncs && (
+          <>
+            {" "}
+            · branch <code data-review-branch>{detail.ref.replace(/^refs\/heads\//u, "")}</code>
+          </>
+        )}
       </p>
       {detail.changes.map((change) => (
         <ChangeTable key={`${change.sheet}/${change.path}`} change={change} />
@@ -377,7 +412,10 @@ export function ReviewDetailPage() {
         </p>
       )}
 
-      <p className="mt-4 text-sm text-muted-foreground">{MAINTAINERS_NOTE}</p>
+      <p className="mt-4 text-sm text-muted-foreground">
+        {MAINTAINERS_NOTE}
+        {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
+      </p>
       <div className="mt-2 grid gap-4 sm:grid-cols-2">
         <form onSubmit={(event) => decide(event, "accept")} className="space-y-2">
           <label htmlFor="accept-message" className="block font-medium">

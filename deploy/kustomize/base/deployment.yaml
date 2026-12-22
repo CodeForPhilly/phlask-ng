@@ -97,9 +97,10 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
-        # The private half of a read-only deploy key on the data repository,
-        # key id_ed25519. Not in this repository: the cluster repository seals
-        # it. Optional, so the base runs on the sample data without it.
+        # The private half of a deploy key on the data repository, key
+        # id_ed25519: read-only, or with write access when PHLASK_DATA_SYNC is
+        # on. Not in this repository: the cluster repository seals it.
+        # Optional, so the base runs on the sample data without it.
         - name: deploy-key
           secret:
             secretName: phlask-data-deploy-key

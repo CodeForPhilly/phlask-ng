@@ -94,7 +94,7 @@ Anyone using the map can suggest a new place or an edit to a place. Nothing they
 
 **An edit** sends only the fields that changed (a JSON merge patch), plus the time it was changed. Its type cannot change, because the type is part of the record's path. Fields the form does not show, such as hours and providers, stay as they are. Two edits to the same place both change the "last changed" time, so once one is accepted the other shows a conflict and is rejected; suggest it again if it is still needed.
 
-**Nothing is pushed.** Submissions and accepted changes are commits in this checkout's data copy (`.data/phlask-data.git`). To publish accepted changes, push the branch yourself, for example `git --git-dir=.data/phlask-data.git push origin main`, which needs write access to the data repository.
+**Nothing is pushed, unless sync is on.** Submissions and accepted changes are commits in this checkout's data copy (`.data/phlask-data.git`). To publish accepted changes, push the branch yourself, for example `git --git-dir=.data/phlask-data.git push origin main`, which needs write access to the data repository. The app server can do it for you: see [Sync with the data repository](#sync-with-the-data-repository).
 
 ### Try it locally
 
@@ -236,7 +236,7 @@ docker run --rm -p 127.0.0.1:4174:4174 -v phlask-ng-data:/data \
 
 Then open <http://localhost:4174>. With no `PHLASK_DATA_UPSTREAM` it builds the invented sample data in the volume and serves that. It takes the same settings as a checkout ([Settings](#settings)), from the environment, and listens on every address inside the container (`HOST=0.0.0.0`).
 
-- **The volume holds everything that changes.** The data clone lives in `/data`, and every suggestion and accepted change is a commit in it. Nothing is pushed. Delete the volume and they are gone.
+- **The volume holds everything that changes.** The data clone lives in `/data`, and every suggestion and accepted change is a commit in it. With sync off (the default) nothing is pushed: delete the volume and they are gone. With [sync](#sync-with-the-data-repository) on, they are pushed to the upstream as they happen.
 - **Reviewing from outside the container is refused,** even from your own computer: a request through Docker's port arrives from Docker's network, not the container's loopback. To review, run the request inside the container (`docker exec`), or run the app from a checkout.
 - `/healthz` (the server answers) and `/readyz` (the data clone is readable) are for probes.
 
@@ -250,7 +250,26 @@ docker run --rm -p 127.0.0.1:4174:4174 -v phlask-ng-data:/data \
   -e PHLASK_ALLOWED_HOSTS=localhost phlask-ng:dev
 ```
 
-The key is used for nothing else, and GitHub's identity is checked against its published host keys, which ship in the image ([`server/github-known-hosts`](server/github-known-hosts)). For another host, mount a `known_hosts` file and point `PHLASK_DATA_SSH_KNOWN_HOSTS` at it. Make the key as for [the GitHub Pages deploy](#the-github-pages-deploy): a new pair for this alone, read-only.
+The key is used for nothing else, and GitHub's identity is checked against its published host keys, which ship in the image ([`server/github-known-hosts`](server/github-known-hosts)). For another host, mount a `known_hosts` file and point `PHLASK_DATA_SSH_KNOWN_HOSTS` at it. Make the key as for [the GitHub Pages deploy](#the-github-pages-deploy): a new pair for this alone, read-only unless sync is on.
+
+### Sync with the data repository
+
+The app server (`bun run start`, and so the image) can push every write to the data repository and follow it. It is off by default. The full rules are in [specs/behaviors/sync.md](specs/behaviors/sync.md).
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `PHLASK_DATA_SYNC` | `on`: push every suggestion, accept and reject to `PHLASK_DATA_UPSTREAM` at once, and fetch it on a timer | `off` |
+| `PHLASK_DATA_SYNC_INTERVAL` | Seconds between fetches; `0` fetches only at start and before each accept | `60` |
+
+With it on:
+
+- **Each suggestion is a branch in the data repository** as soon as it is sent: `gitsheets/submissions/<branch>/<id>`. An accept pushes `<branch>`; a reject deletes the suggestion's branch there too. Nothing is ever force-pushed.
+- **Anyone with write access to the data repository can review there.** To accept a suggestion, open a pull request from its branch and merge it with **Create a merge commit**; the server fetches, the suggestion leaves the review list and the map shows it. "Squash and merge" and "Rebase and merge" bring the change in but leave the suggestion listed as open. To reject one, delete its branch.
+- **The deploy key needs write access** ("Allow write access" when adding it). Without it, `/syncz` says `the key cannot write`.
+- **A push that fails never fails the visitor's request.** It is retried on the next write and the next fetch, logged each time, and counted at `/syncz`: on or off, `ok`, `pending`, `failing` or `diverged`, the last push and fetch, and how many branches wait to be pushed.
+- **If the data branch diverges** (accepted on the server and changed in the data repository, each without the other), the server stops pushing it, keeps serving, pushes its own copy to `phlask-ng/diverged/<branch>`, and says so. Merge that branch into `<branch>` to resolve it.
+- **A new volume starts with every open suggestion that was pushed.** Losing the volume loses only what was still waiting.
+- `bun run data:pull` refuses to run: the server fetches by itself. The dev server never syncs, and says so if the setting is on.
 
 ## Deploy
 
@@ -258,12 +277,12 @@ The key is used for nothing else, and GitHub's identity is checked against its p
 
 What a deployment needs to know, all in [specs/deployment.md](specs/deployment.md):
 
-- **One copy, one volume.** One replica, replaced by stopping the old pod first. The volume is the only copy of the suggestions and accepted changes; if it is lost, they are lost.
-- **Nobody can review through the public address.** Accept and reject need a request from the pod's own loopback. Someone with the namespace's `deployment-admin` role can `kubectl port-forward` to the pod and review at `http://localhost:<port>/review`; nobody else can. Moderator sign-in is later work.
+- **One copy, one volume.** One replica, replaced by stopping the old pod first. With sync off (the base's default), the volume is the only copy of the suggestions and accepted changes; if it is lost, they are lost. With [sync](#sync-with-the-data-repository) on, they are in the data repository too.
+- **Nobody can review through the public address.** Accept and reject need a request from the pod's own loopback. Someone with the namespace's `deployment-admin` role can `kubectl port-forward` to the pod and review at `http://localhost:<port>/review`. With sync on, anyone with write access to the data repository can review there instead. Moderator sign-in is later work.
 - **`PHLASK_ALLOWED_HOSTS` must name the public host**, or every request through the gateway is refused with `403`.
 - **The real data is private.** On the sample data the base needs nothing else. For the real data, set `PHLASK_DATA_UPSTREAM` and `PHLASK_DATA_SSH_KEY` in the ConfigMap and seal a Secret `phlask-data-deploy-key` with the key `id_ed25519`. Everyone who can reach the host can then read every record and every open suggestion.
 - **Reading is not limited.** Every map load and every review list is computed afresh, and nothing limits how often anyone asks. On 3,000 places the review list takes seconds of a core. The memory limit (768 MiB) keeps a burst from taking the node with it.
-- **The data does not update itself.** The clone is what the upstream held at first start. To bring in newer data: `kubectl exec deploy/phlask-ng -- bun scripts/data.ts pull`.
+- **With sync off, the data does not update itself.** The clone is what the upstream held at first start. To bring in newer data: `kubectl exec deploy/phlask-ng -- bun scripts/data.ts pull`. With sync on, the server follows the upstream, and the ConfigMap shows how to turn it on.
 
 ## Scripts
 
@@ -294,7 +313,8 @@ What a deployment needs to know, all in [specs/deployment.md](specs/deployment.m
 - An integration test that builds a sample data repository, starts the app's own dev server config and reads through the API client, as the map does. It also checks that `data:pull` brings in new data and that a copy bound to another branch serves that branch.
 - An integration test that builds the static site from the sample data and checks its files, its data stamp, and that the places file is exactly what `gitsheets query resources --format=geojson` prints. It also checks that the app reads the same places from the files as from the API.
 - An integration test for the app server (`bun run start`): its files, the `index.html` fallback, the API with the same rule, and the host check.
-- Unit tests for a deployment's settings (the deploy key, the SSH command it makes, credentials kept out of messages), the app server's health answers, and that the image and the Kubernetes base use the server's Bun version, port and health paths.
+- Unit tests for a deployment's settings (the deploy key, the SSH command it makes, credentials kept out of messages, the sync settings and its failures in plain words), the app server's health answers, and that the image and the Kubernetes base use the server's Bun version, port and health paths and keep sync off.
+- An integration test for sync, against local bare repositories as the upstream that refuse anything but a fast-forward: nothing pushed with sync off; a suggestion's branch pushed; accept and reject mirrored; a merge, a deleted branch, a new branch and added commits upstream followed; the timer; a fresh volume; an unreachable and a read-only upstream; divergence; an accept just after a merge upstream; `data:pull` refused; and every git command checked for anything forced.
 - Three browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`, and one that suggests and reviews on a phone-sized screen. They check the map draws the expected number of places. The static one also checks the legend, a link to a place after a hard reload, the note in place of suggestions, and that nothing asks for the data API. The suggestion one sends a place by tapping the map, accepts it from the review screen and finds it on the map, rejects a suggested edit after it is refused under another host name, and shows a refusal by the data's own rule next to its field. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap. Set `SCREENSHOT_DIR` to keep the suggestion test's screenshots.
 
 Tests keep their data under `.data/test` and never touch your copy of the data.
@@ -312,6 +332,7 @@ server/                 runs in Node or Bun, not the browser
   settings.ts           reads the data settings
   github-known-hosts    GitHub's published SSH host keys, for a deploy key
   data-repo.ts          makes and updates this checkout's data copy
+  data-sync.ts          pushes to the upstream and follows it, with PHLASK_DATA_SYNC on
   authorize.ts          who may read, suggest, accept and reject
   app-server.ts         serves the build and the data API from one origin
   sample-data.ts        the invented sample data
@@ -344,8 +365,8 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 ## Not built yet
 
 - Photos with a suggestion (see [What is not protected](#what-is-not-protected) for what it would take)
-- Sign-in, so maintainers can review from anywhere
-- Pushing accepted changes to the data repository's upstream
+- Sign-in, so maintainers can review from anywhere (with sync on, they can review in the data repository)
+- Waking the sync from a webhook, and pull requests opened for each suggestion
 - Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places
 - Directions
@@ -359,6 +380,6 @@ The live PHLASK app keeps its data in a hosted database and does much more than 
 
 ## Status
 
-The map reads and shows the data, from the dev server, the app server or as a static site on GitHub Pages. Visitors can suggest a place or an edit, and a maintainer running the app on their own computer reviews them. Accepted changes stay in the checkout's data copy until someone pushes them.
+The map reads and shows the data, from the dev server, the app server or as a static site on GitHub Pages. Visitors can suggest a place or an edit, and a maintainer running the app on their own computer reviews them. Accepted changes stay in the checkout's data copy until someone pushes them, or, with sync on, the app server pushes every change at once and follows the data repository, where maintainers can review too.
 
 Started by GrittyBot, Code for Philly's ops bot, an AI, working with Chris Alfano.
