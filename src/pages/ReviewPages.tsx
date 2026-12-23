@@ -396,6 +396,20 @@ export function ReviewDetailPage() {
             · branch <code data-review-branch>{detail.ref.replace(/^refs\/heads\//u, "")}</code>
           </>
         )}
+        {detail.pullRequest && detail.pullRequest.url.startsWith("https://") && (
+          <>
+            {" "}
+            ·{" "}
+            <a
+              href={detail.pullRequest.url}
+              className="underline"
+              rel="noreferrer"
+              data-review-pull-request
+            >
+              pull request #{detail.pullRequest.number}
+            </a>
+          </>
+        )}
       </p>
       {detail.changes.map((change) => (
         <ChangeTable key={`${change.sheet}/${change.path}`} change={change} />

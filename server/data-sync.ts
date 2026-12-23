@@ -20,6 +20,12 @@
 
 import { execFile } from "node:child_process";
 import { type LocalBackend } from "gitsheets-api";
+import {
+  type OpenSubmission,
+  PULL_REQUESTS_OFF,
+  type PullRequestStatus,
+  type PullRequests,
+} from "./pull-requests.ts";
 import { redactUrls } from "./settings.ts";
 
 /** The bare clone's own remote: `git clone` names the upstream `origin`. */
@@ -57,7 +63,7 @@ export type SyncProblem =
   | "the fetch failed"
   | "the push failed";
 
-export interface SyncStatus {
+export interface SyncStatus extends PullRequestStatus {
   sync: "on";
   branch: string;
   state: "ok" | "pending" | "failing" | "diverged";
@@ -80,6 +86,11 @@ export interface DataSyncOptions {
   log?: (line: string) => void;
   /** Sees every git command's arguments before it runs. For tests. */
   onGit?: (args: readonly string[]) => void;
+  /**
+   * A pull request for each suggestion (PHLASK_DATA_PULL_REQUESTS=on): run
+   * after each pass's pushes. Absent: off. specs/behaviors/pull-requests.md.
+   */
+  pullRequests?: PullRequests;
 }
 
 class GitFailure extends Error {
@@ -152,6 +163,9 @@ export class DataSync {
   readonly intervalMs: number;
   readonly #log: (line: string) => void;
   readonly #onGit: ((args: readonly string[]) => void) | undefined;
+  readonly #pullRequests: PullRequests | undefined;
+  /** The data API's backend, once wrapped: where a submission's subject is read. */
+  #backend: LocalBackend | undefined;
   /** The data API's writes and the sync's local branch moves. */
   readonly #lock = new Lock();
   /** Passes run one at a time; a pass already waiting covers a new request. */
@@ -173,6 +187,7 @@ export class DataSync {
     this.intervalMs = options.intervalMs;
     this.#log = options.log ?? (() => {});
     this.#onGit = options.onGit;
+    this.#pullRequests = options.pullRequests;
   }
 
   /** A fetch, the moves it calls for, then every push still waiting. Never throws. */
@@ -231,6 +246,7 @@ export class DataSync {
       lastErrorAt: this.#lastErrorAt,
       pending: this.#pending,
       diverged: [...this.#diverged],
+      ...(this.#pullRequests?.status() ?? PULL_REQUESTS_OFF),
     };
   }
 
@@ -240,8 +256,30 @@ export class DataSync {
    * accept fetches first, so it lands on top of what was merged upstream.
    */
   wrap(inner: LocalBackend): LocalBackend {
+    this.#backend = inner;
+    const pullRequests = this.#pullRequests;
     return {
       ...inner,
+      // With pull requests on, each submission carries the data API's own
+      // `pullRequest` field: the one last seen, or null.
+      ...(pullRequests === undefined
+        ? {}
+        : {
+            submissions: async (opts) => {
+              const result = await inner.submissions(opts);
+              return {
+                ...result,
+                // Set in place on every call, so it is always the link known now.
+                submissions: result.submissions.map((sub) =>
+                  Object.assign(sub, { pullRequest: pullRequests.link(sub.id) }),
+                ),
+              };
+            },
+            submission: async (id) => {
+              const detail = await inner.submission(id);
+              return detail === null ? null : { ...detail, pullRequest: pullRequests.link(id) };
+            },
+          }),
       write: async (input, actor) => {
         const result = await this.#lock.run(() => inner.write(input, actor));
         void this.push();
@@ -260,6 +298,7 @@ export class DataSync {
       },
       reject: async (id, actor, reason) => {
         await this.#lock.run(() => inner.reject(id, actor, reason));
+        this.#pullRequests?.rejected(id);
         void this.push();
       },
     };
@@ -390,6 +429,7 @@ export class DataSync {
         await this.#lock.run(() => this.#follow());
       }
       await this.#pushAll(problems, fetch);
+      await this.#pullRequestStep(problems);
     } catch (error) {
       // A local git command failed (the clone itself): say so, and try again next time.
       this.#log(`sync: the pass stopped: ${String(error)}`);
@@ -568,6 +608,58 @@ export class DataSync {
         });
       }
     });
+  }
+
+  /**
+   * With pull requests on: open what is missing, close what was rejected
+   * here, and reject what was closed on GitHub without merging: its local
+   * branch is deleted only if still at the head GitHub showed, then the
+   * delete is pushed with the usual lease.
+   */
+  async #pullRequestStep(problems: SyncProblem[]): Promise<void> {
+    const pullRequests = this.#pullRequests;
+    if (pullRequests === undefined) {
+      return;
+    }
+    const { reject } = await pullRequests.step(await this.#openSubmissions(), async (id) => {
+      try {
+        return (await this.#backend?.lookup(id))?.subject ?? null;
+      } catch {
+        return null;
+      }
+    });
+    if (reject.length === 0) {
+      return;
+    }
+    const prefix = submissionPrefix(this.branch);
+    await this.#lock.run(() =>
+      inTurn(reject, async ({ id, head }) => {
+        try {
+          await this.#deleteRef(`${prefix}${id}`, head);
+          this.#log(`sync: suggestion ${id} was closed on GitHub, so its branch is deleted`);
+        } catch {
+          this.#log(`sync: suggestion ${id} has moved since its pull request closed; kept`);
+        }
+      }),
+    );
+    await this.#pushAll(problems, false);
+  }
+
+  /** The open suggestions (not in the data branch's history), and whether the upstream has each as here. */
+  async #openSubmissions(): Promise<OpenSubmission[]> {
+    const b = this.branch;
+    const tip = await this.#resolve(`refs/heads/${b}`);
+    const prefix = submissionPrefix(b);
+    const locals = await this.#refs(prefix);
+    const seen = await this.#refs(seenRef(prefix));
+    const open: OpenSubmission[] = [];
+    await inTurn(locals, async ([id, head]) => {
+      if (tip !== null && (await this.#isAncestor(head, tip))) {
+        return;
+      }
+      open.push({ id, head, onUpstream: seen.get(id) === head });
+    });
+    return open;
   }
 
   /** Moves `ref` on the upstream to `oid`, forward only. */

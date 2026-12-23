@@ -271,6 +271,22 @@ With it on:
 - **A new volume starts with every open suggestion that was pushed.** Losing the volume loses only what was still waiting.
 - `bun run data:pull` refuses to run: the server fetches by itself. The dev server never syncs, and says so if the setting is on.
 
+### A pull request for each suggestion
+
+With sync on, the app server can also open a pull request on GitHub for each suggestion, so reviewers in the data repository are told of it. It is off by default; the rules are in [specs/behaviors/pull-requests.md](specs/behaviors/pull-requests.md).
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `PHLASK_DATA_PULL_REQUESTS` | `on`: open a pull request from each suggestion's branch into the data branch | `off` |
+| `PHLASK_DATA_GITHUB_TOKEN_FILE` | Path to a file holding a GitHub token | unset |
+| `PHLASK_DATA_GITHUB_API` | GitHub's API, for a test double | `https://api.github.com` |
+
+- **Merge the pull request with a merge commit to accept; close it without merging to reject.** The server then deletes the suggestion and its branch (only if nobody has pushed to the branch since). Squash and rebase merges do not accept it. Rejecting on the server closes the pull request with a short comment.
+- **The token is for pull requests only.** Make a fine-grained token on the data repository alone with "Pull requests: Read and write". Git keeps using the deploy key, so the token needs no Contents access. Keep it in a file (a mounted Secret on a cluster), never in the environment; the server never logs it or shows it.
+- **The upstream must be the data repository on github.com** (`git@github.com:owner/repo.git` or its https address), and sync must be on, or the server refuses to start.
+- **The body links the review page** at the first host in `PHLASK_ALLOWED_HOSTS`, over https.
+- **A failed call never fails the visitor's request.** Each pass retries what is missing (at most 6 calls a pass, waiting out rate limits), and `/syncz` shows `pullRequests`, how many wait, the problem in plain words, and the last clean pass.
+
 ## Deploy
 
 [`deploy/kustomize/base/`](deploy/kustomize/base/) runs the image on Code for Philly's Kubernetes sandbox cluster: a Deployment, a Service, a 1 GiB volume and a ConfigMap. The cluster's own repository ([cfp-sandbox-cluster](https://github.com/CodeForPhilly/cfp-sandbox-cluster)) adds the namespace, the public host name and its route, pins a released image tag, and seals the deploy key. Pushing a tag `v*` publishes `ghcr.io/codeforphilly/phlask-ng:<tag>` ([`.github/workflows/container-publish.yml`](.github/workflows/container-publish.yml)).
@@ -333,6 +349,7 @@ server/                 runs in Node or Bun, not the browser
   github-known-hosts    GitHub's published SSH host keys, for a deploy key
   data-repo.ts          makes and updates this checkout's data copy
   data-sync.ts          pushes to the upstream and follows it, with PHLASK_DATA_SYNC on
+  pull-requests.ts      a GitHub pull request for each suggestion, with PHLASK_DATA_PULL_REQUESTS on
   authorize.ts          who may read, suggest, accept and reject
   app-server.ts         serves the build and the data API from one origin
   sample-data.ts        the invented sample data
@@ -366,7 +383,7 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 
 - Photos with a suggestion (see [What is not protected](#what-is-not-protected) for what it would take)
 - Sign-in, so maintainers can review from anywhere (with sync on, they can review in the data repository)
-- Waking the sync from a webhook, and pull requests opened for each suggestion
+- Waking the sync from a webhook (a pull request merged or closed on GitHub reaches the server at its next fetch)
 - Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places
 - Directions

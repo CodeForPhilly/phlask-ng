@@ -31,7 +31,7 @@ Defaults baked in:
 
 ### Settings
 
-The server reads the settings it reads in a checkout ([README: Settings](../README.md#settings)), and two more for a private upstream:
+The server reads the settings it reads in a checkout ([README: Settings](../README.md#settings)), and more for a private upstream, sync and pull requests:
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
@@ -44,6 +44,9 @@ The server reads the settings it reads in a checkout ([README: Settings](../READ
 | `PHLASK_DATA_SSH_KNOWN_HOSTS` | Path to a `known_hosts` file holding the upstream's host keys | GitHub's published host keys, shipped in [`server/github-known-hosts`](../server/github-known-hosts) |
 | `PHLASK_DATA_SYNC` | `on` pushes every write to the upstream and follows it ([behaviors/sync.md](behaviors/sync.md)) | `off`: never pushes or fetches |
 | `PHLASK_DATA_SYNC_INTERVAL` | With sync on, seconds between fetches; `0` turns the timer off | `60` |
+| `PHLASK_DATA_PULL_REQUESTS` | With sync on, `on` opens a pull request on GitHub for each suggestion ([behaviors/pull-requests.md](behaviors/pull-requests.md)) | `off`: no call to GitHub's API |
+| `PHLASK_DATA_GITHUB_TOKEN_FILE` | Path to a file holding the GitHub token for pull requests | unset |
+| `PHLASK_DATA_GITHUB_API` | GitHub's API, for a test double | `https://api.github.com` |
 
 **A private upstream signs in with an SSH deploy key**, not a token:
 
@@ -52,6 +55,8 @@ The server reads the settings it reads in a checkout ([README: Settings](../READ
 - A key file that is missing when the clone is made stops the server with a message naming the setting and the path, never the key.
 - **With `PHLASK_DATA_SYNC=on` the key needs write access** ("Allow write access" on the deploy key): the server pushes suggestions and accepted changes with it. A key without it still clones and fetches, and `/syncz` says `the key cannot write`. With sync off, keep the key read-only.
 - Why a key and not a token: a deploy key is read-only (unless write access is given for sync) and reaches one repository; it belongs to the repository, not to a person's account; it does not expire under the server; and it is a file, so it never sits in the process environment, where every git child process would inherit it, nor in a URL, where git and the server's own messages would print it. The `Pages` workflow reads the same repository the same way.
+
+**Pull requests need a token, and the token does nothing else.** A deploy key cannot open a pull request, so `PHLASK_DATA_PULL_REQUESTS=on` needs a GitHub token as well: a fine-grained token on the data repository alone with "Pull requests: Read and write" (and the "Metadata: Read-only" GitHub always adds), or an equivalent GitHub App token. Git keeps using the deploy key: the token goes to GitHub's pull requests API only, never to git, so it needs no Contents access and cannot change the data. It is a file (`PHLASK_DATA_GITHUB_TOKEN_FILE`), for the same reasons the key is, read again before each pass so a rotated Secret is picked up. It is never logged, never in `/syncz` and never in an error; anything shaped like a GitHub token is redacted from GitHub's messages before they are logged ([behaviors/pull-requests.md § Settings](behaviors/pull-requests.md#settings)).
 
 **Nothing sensitive in logs.** The server logs the data's short name, branch and commit, and on a failed clone git's own message. A URL in any of its messages is shown without the user and password part (`https://***@host/…`), in case one was set in `PHLASK_DATA_UPSTREAM`. The key's contents are never read by the server; only `ssh` reads the file.
 
@@ -91,7 +96,7 @@ The rule is unchanged ([behaviors/suggestions.md § Who may do what](behaviors/s
 
 - **Through the public address, nobody can accept or reject.** Requests come through the cluster's gateway, from its address, under the public host name: both checks refuse them, and the review screen explains it. Moderator sign-in is later work.
 - **Someone who can `kubectl port-forward` to the pod, or `kubectl exec` into it, can.** Those requests arrive on the pod's own loopback. On the sandbox cluster that is whoever holds the namespace's `deployment-admin` role. With sync off, that role is the only way to moderate a deployed copy.
-- **With sync on, anyone with write access to the data repository can moderate there**: merging a suggestion's branch accepts it, deleting the branch rejects it ([behaviors/sync.md § Accepting in the data repository](behaviors/sync.md#accepting-in-the-data-repository)). That is the way for maintainers who are not on the pod. It is GitHub's access rule, not a sign-in to the server, which still lets nobody review through the public address.
+- **With sync on, anyone with write access to the data repository can moderate there**: merging a suggestion's branch accepts it, deleting the branch rejects it ([behaviors/sync.md § Accepting in the data repository](behaviors/sync.md#accepting-in-the-data-repository)). With pull requests on, the server opens the pull request, and closing it without merging rejects ([behaviors/pull-requests.md](behaviors/pull-requests.md)). If the data repository lets its data branch change only through a pull request merged with a merge commit, accepting on the server cannot push, and GitHub is the place to accept. That is the way for maintainers who are not on the pod. It is GitHub's access rule, not a sign-in to the server, which still lets nobody review through the public address.
 - **Reading is not limited, and it is not cheap.** Anyone who reaches the server can load the places and the list of open suggestions as often as they like, and both are computed afresh for every request. With 3,000 places and 40 open suggestions, one request for the list took about 5 seconds of a core, and 20 clients at once took the container to about 440 MiB. There is no rate limit or cache in front; the memory limit bounds the damage, and a pod that reaches it restarts with its volume intact.
 - `PHLASK_ALLOWED_HOSTS` must name the deployment's public host name, or every public request is refused with `403`. Naming it lets the server answer that name; it gives requests under it no more than anonymous rights.
 
@@ -101,9 +106,10 @@ The rule is unchanged ([behaviors/suggestions.md § Who may do what](behaviors/s
 
 - **No** `Namespace`, `Gateway`, `HTTPRoute` or host name: the cluster repository owns them, and a host per branch is a decision made there.
 - **The image tag** is set by the kustomization's `images:` entry, so the cluster repository pins a released tag.
-- **Sync is off.** The ConfigMap carries a commented example of turning it on; doing so needs the deploy key to have write access.
+- **Sync is off, and so are pull requests.** The ConfigMap carries a commented example of turning each on; sync needs the deploy key to have write access, pull requests a token.
 - **The Secret** `phlask-data-deploy-key`, key `id_ed25519` (the private half of a deploy key on the data repository: read-only, or with write access for sync), is mounted at `/etc/phlask-data-deploy-key` and marked optional, so the base runs on sample data without it. It is not in this repository. A deployment that reads the private data sets `PHLASK_DATA_UPSTREAM` to the SSH address and `PHLASK_DATA_SSH_KEY` to `/etc/phlask-data-deploy-key/id_ed25519`, and seals the Secret for its cluster.
 - **The container** runs as `1000:1000`, not root, with no privilege escalation, every capability dropped, a read-only root filesystem, the runtime's default seccomp profile, and no service account token. The volume is made writable for group `1000`.
+- **The Secret** `phlask-data-github-token`, key `token` (a GitHub token with "Pull requests: Read and write" on the data repository alone), is mounted at `/etc/phlask-data-github-token` and marked optional, so the base runs without it. It is not in this repository. A deployment that opens pull requests sets `PHLASK_DATA_PULL_REQUESTS` to `on` and `PHLASK_DATA_GITHUB_TOKEN_FILE` to `/etc/phlask-data-github-token/token`, and seals the Secret for its cluster.
 - **Probes:** startup and liveness on `/healthz`, readiness on `/readyz`.
 - **Resources:** CPU and memory requests and a memory limit, sized from the measured idle and peak memory of the container (recorded in the base).
 - **Volume:** `ReadWriteOnce`, on a storage class that keeps the disk when the claim is deleted, since the disk holds the only copy of the suggestions.
@@ -116,7 +122,7 @@ Pushing a tag `v*` builds the image and pushes `ghcr.io/codeforphilly/phlask-ng:
 
 - Moderator sign-in: until then, moderation needs access to the pod, or, with sync on, write access to the data repository.
 - Backups of the volume. With sync on the upstream holds everything pushed; with it off, the volume is the only copy.
-- Waking the sync from a webhook: the server fetches on its timer only.
+- Waking the sync from a webhook: the server fetches on its timer only, so a pull request merged or closed on GitHub reaches the server within one interval.
 - More than one replica.
 - A host name per branch, and preview addresses per push.
 

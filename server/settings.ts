@@ -18,6 +18,9 @@ export const GITHUB_KNOWN_HOSTS = "server/github-known-hosts";
 /** Seconds between the sync's fetches when `PHLASK_DATA_SYNC_INTERVAL` is unset. */
 export const DEFAULT_SYNC_INTERVAL_SECONDS = 60;
 
+/** GitHub's REST API, the default `PHLASK_DATA_GITHUB_API`. */
+export const DEFAULT_GITHUB_API = "https://api.github.com";
+
 export interface DataSettings {
   /** Absolute path of the app's checkout. */
   projectRoot: string;
@@ -44,6 +47,14 @@ export interface DataSettings {
    * `null` when off, the default. See specs/behaviors/sync.md.
    */
   sync: { intervalMs: number } | null;
+  /**
+   * A pull request for each suggestion (`PHLASK_DATA_PULL_REQUESTS`,
+   * `PHLASK_DATA_GITHUB_TOKEN_FILE`, `PHLASK_DATA_GITHUB_API`): `null` when
+   * off, the default. `repo` is `owner/name` on github.com, read from the
+   * upstream; `tokenFile` an absolute path, never the token itself. See
+   * specs/behaviors/pull-requests.md.
+   */
+  pullRequests: { repo: string; tokenFile: string; apiUrl: string } | null;
 }
 
 export class SettingsError extends Error {
@@ -131,6 +142,7 @@ export function readDataSettings(
     );
   }
 
+  const sync = readSyncSettings(env, upstream);
   return {
     projectRoot,
     upstream,
@@ -138,7 +150,121 @@ export function readDataSettings(
     gitDir: path.join(dataDir, DATA_CLONE),
     sampleDir: path.join(dataDir, SAMPLE_REPO),
     ssh,
-    sync: readSyncSettings(env, upstream),
+    sync,
+    pullRequests: readPullRequestSettings(env, projectRoot, upstream, sync !== null),
+  };
+}
+
+/**
+ * `owner/name` of a repository on github.com, from its SSH or https address
+ * (`git@github.com:owner/name.git`, `ssh://git@github.com/owner/name.git`,
+ * `https://github.com/owner/name.git`, `.git` optional), or `null`.
+ */
+export function githubRepository(upstream: string | null): string | null {
+  if (upstream === null) {
+    return null;
+  }
+  const part = "[A-Za-z0-9_.-]+";
+  const match =
+    new RegExp(`^git@github\\.com:(${part})/(${part})$`, "u").exec(upstream) ??
+    new RegExp(`^(?:git\\+)?ssh://git@github\\.com(?::22)?/(${part})/(${part})/?$`, "iu").exec(
+      upstream,
+    ) ??
+    new RegExp(`^https://github\\.com/(${part})/(${part})/?$`, "iu").exec(upstream);
+  if (match === null) {
+    return null;
+  }
+  const owner = match[1] ?? "";
+  const name = (match[2] ?? "").replace(/\.git$/u, "");
+  if (owner === "" || name === "" || owner.startsWith(".") || name.startsWith(".")) {
+    return null;
+  }
+  return `${owner}/${name}`;
+}
+
+/** The API base: https, or http to a loopback host (a test double); no credentials, query or fragment. */
+function readGithubApi(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    url = new URL("invalid:");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const ok =
+    (url.protocol === "https:" || (url.protocol === "http:" && loopback)) &&
+    url.username === "" &&
+    url.password === "" &&
+    url.search === "" &&
+    url.hash === "" &&
+    !raw.includes("?") &&
+    !raw.includes("#");
+  if (!ok) {
+    throw new SettingsError(
+      "PHLASK_DATA_GITHUB_API must be an https:// URL with no user name, password, query or " +
+        `fragment, such as ${DEFAULT_GITHUB_API} (http:// only to a loopback host, for tests).`,
+    );
+  }
+  return url.href.replace(/\/+$/u, "");
+}
+
+/** The pull request settings, each refused when it would go unused or cannot work. */
+function readPullRequestSettings(
+  env: Record<string, string | undefined>,
+  projectRoot: string,
+  upstream: string | null,
+  syncOn: boolean,
+): DataSettings["pullRequests"] {
+  const raw = (env.PHLASK_DATA_PULL_REQUESTS?.trim() ?? "").toLowerCase();
+  const rawToken = env.PHLASK_DATA_GITHUB_TOKEN_FILE?.trim() ?? "";
+  const rawApi = env.PHLASK_DATA_GITHUB_API?.trim() ?? "";
+  if (raw !== "" && raw !== "off" && raw !== "on") {
+    throw new SettingsError(
+      `PHLASK_DATA_PULL_REQUESTS is set to "${env.PHLASK_DATA_PULL_REQUESTS?.trim()}". Set it to ` +
+        `"on" to open a pull request on GitHub for each suggestion, or "off" (the default).`,
+    );
+  }
+  if (raw !== "on") {
+    for (const [name, value] of [
+      ["PHLASK_DATA_GITHUB_TOKEN_FILE", rawToken],
+      ["PHLASK_DATA_GITHUB_API", rawApi],
+    ] as const) {
+      if (value !== "") {
+        throw new SettingsError(
+          `${name} is set but PHLASK_DATA_PULL_REQUESTS is not on, so it would not be used. ` +
+            "Set PHLASK_DATA_PULL_REQUESTS=on too, or unset it.",
+        );
+      }
+    }
+    return null;
+  }
+  if (!syncOn) {
+    throw new SettingsError(
+      "PHLASK_DATA_PULL_REQUESTS is on, but PHLASK_DATA_SYNC is not, so no suggestion's branch " +
+        "would reach GitHub to open a pull request from. Set PHLASK_DATA_SYNC=on too, or turn " +
+        "pull requests off.",
+    );
+  }
+  if (rawToken === "") {
+    throw new SettingsError(
+      "PHLASK_DATA_PULL_REQUESTS is on, but PHLASK_DATA_GITHUB_TOKEN_FILE is not set. A deploy " +
+        "key cannot open pull requests: set it to the path of a file holding a GitHub token with " +
+        '"Pull requests: Read and write" on the data repository, or turn pull requests off.',
+    );
+  }
+  const repo = githubRepository(upstream);
+  if (repo === null) {
+    throw new SettingsError(
+      "PHLASK_DATA_PULL_REQUESTS is on, but PHLASK_DATA_UPSTREAM is not a repository on " +
+        "github.com (such as git@github.com:CodeForPhilly/phlask-data.git), so there is no " +
+        "repository to open pull requests in. Point the upstream at GitHub, or turn pull " +
+        "requests off.",
+    );
+  }
+  return {
+    repo,
+    tokenFile: path.resolve(projectRoot, rawToken),
+    apiUrl: rawApi === "" ? DEFAULT_GITHUB_API : readGithubApi(rawApi),
   };
 }
 

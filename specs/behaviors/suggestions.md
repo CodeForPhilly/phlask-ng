@@ -106,6 +106,7 @@ The API commits to the server's data clone. What happens next is the server's `P
 
 - **Off** (the default, and always for the dev server and `vite preview`): nothing is pushed. A submission, and an accepted change, stays in the clone until someone pushes it.
 - **On** (the app server only): each submission's branch is pushed as soon as it is made; an accept pushes the data branch; a reject deletes the submission's branch on the upstream too. The server fetches the upstream at start and on a timer, so a suggestion merged or deleted in the data repository is accepted or rejected on the server as well. All of it is in [sync.md](sync.md).
+- **On, with `PHLASK_DATA_PULL_REQUESTS=on`:** each suggestion's branch also gets a pull request on GitHub; merging it with a merge commit accepts, closing it without merging rejects ([pull-requests.md](pull-requests.md)).
 
 Every commit names its author by a pseudonym at a no-reply address (`Anonymous`, `local-maintainer`) and carries nothing about the request.
 

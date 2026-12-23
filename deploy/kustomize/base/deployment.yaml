@@ -48,6 +48,9 @@ spec:
             - name: deploy-key
               mountPath: /etc/phlask-data-deploy-key
               readOnly: true
+            - name: github-token
+              mountPath: /etc/phlask-data-github-token
+              readOnly: true
           # /healthz reads nothing; /readyz checks the data clone is readable.
           # Both answer under the pod's address (specs/deployment.md § Health).
           # The first start clones the data before it listens: the startup
@@ -109,3 +112,16 @@ spec:
             items:
               - key: id_ed25519
                 path: id_ed25519
+        # A GitHub token, key token, with "Pull requests: Read and write" on
+        # the data repository alone, read when PHLASK_DATA_PULL_REQUESTS is on
+        # (PHLASK_DATA_GITHUB_TOKEN_FILE). Used for the pull requests API only,
+        # never by git. Not in this repository: the cluster repository seals
+        # it. Optional, so the base runs without it.
+        - name: github-token
+          secret:
+            secretName: phlask-data-github-token
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
