@@ -48,7 +48,7 @@ Checked on 2026-12-23. Each line links its page.
 - Minted by `POST /app/installations/{id}/access_tokens`, authenticated with a JSON web token the app signs with its private key. They expire after 1 hour. A request can narrow a token to some repositories and some permissions; it can never exceed what the app was granted. ([iat])
 - Usable for git over HTTPS as `https://x-access-token:TOKEN@github.com/owner/repo.git`, when the app has the Contents permission. Requests made with one are attributed to the app. ([iat-auth])
 - An installation token "identifies the app as a GitHub App bot account". ([diff])
-- Opening and closing a pull request need "Pull requests: write"; merging one (`PUT …/pulls/{n}/merge`, and the newer `merge-async`) needs "Contents: write". Both kinds of token work for these. ([perm]) The merge API takes `merge_method: merge`, which matches the data repository's merge-commit-only rule. ([pulls])
+- Opening and closing a pull request need "Pull requests: write"; merging one (`PUT …/pulls/{n}/merge`, and the newer `merge-async`) needs "Contents: write". Both kinds of token work for these. ([perm]) The merge API takes `merge_method: merge`, which matches the data repository's merge-commit-only rule. ([pulls]) **Correction, 2026-12-23:** opening a pull request also needs "Contents: read". On the sandbox, `POST /repos/{owner}/{repo}/pulls` with an installation token holding only Metadata (read) and Pull requests (write) was refused with `422 Validation Failed (not all refs are readable)`: GitHub checks that the token can read the head and base branches. The push itself still goes over SSH with the deploy key ([specs/deployment.md § The GitHub App](../specs/deployment.md#the-github-app)).
 - A ruleset's bypass list can include GitHub Apps ([rules-ui]). The REST API also lists `DeployKey` and `User` as bypass actor types, and a `pull_request` bypass mode, which does not apply to deploy keys ([rules-api]).
 
 **User access tokens (a person signed in through the app)**
@@ -105,7 +105,7 @@ sequenceDiagram
 
 **Secrets, and where they live.** The app's private key (mints installation tokens), its client secret (finishes sign-in), and a session secret. Each is a file from a SealedSecret, read the way the token file is today. The app id, client id and installation id are not secret and go in the ConfigMap.
 
-**What it replaces.** The installation token replaces the personal access token for pull requests: same calls, permission "Pull requests: write". The data API already ships a helper that mints and caches installation tokens (`gitsheets-api`, `dist/src/github/app-token.js`, `githubAppToken`), and its own GitHub mirror pushes git over HTTPS with one. So the deploy key can be retired too, by giving the app "Contents: write" and pushing over HTTPS. That is optional; keeping SSH changes nothing.
+**What it replaces.** The installation token replaces the personal access token for pull requests: same calls, permissions "Pull requests: write" and "Contents: read" (the second found needed on 2026-12-23, above). The data API already ships a helper that mints and caches installation tokens (`gitsheets-api`, `dist/src/github/app-token.js`, `githubAppToken`), and its own GitHub mirror pushes git over HTTPS with one. So the deploy key can be retired too, by giving the app "Contents: write" and pushing over HTTPS. That is optional; keeping SSH changes nothing.
 
 **How each endpoint decides.** `authorize` already receives the request, so it can read a session cookie and tell the submissions routes from the map's reads by path. My proposal (judgment):
 
@@ -204,7 +204,7 @@ So "as the user" keeps the audit trail as good as merging on GitHub. "As the app
 **Approach A, built in stages, with B1 as the first stage.** One GitHub App is what the operator asked for, and the docs support it: it signs people in, reads their role on the data repository, opens pull requests as itself, and merges as the person. It retires the personal access token. It needs no second credential with write. Each stage is useful alone, so we can stop after any of them.
 
 1. **First step, ships alone: sign-in to read.** Register one GitHub App, owned by the organization, with "Metadata: read" only, installed on the data repository only. Add sign-in on the app server (web flow with `state` and PKCE), a session cookie, and the rule that the waiting list needs `read` or more. Accept and reject are unchanged. Off by default; the sample data needs none of it. Secrets: the client secret and a session secret.
-2. The same app gets "Pull requests: write"; installation tokens replace the personal token. The pull request code keeps its calls and changes only where the token comes from.
+2. The same app gets "Pull requests: write" and "Contents: read" (the second found needed on 2026-12-23: GitHub will not open a pull request for a token that cannot read its branches); installation tokens replace the personal token. The pull request code keeps its calls and changes only where the token comes from.
 3. If wanted: the app gets "Contents: write"; Accept and Reject in the app call GitHub as the signed-in person.
 4. If wanted: git over HTTPS with installation tokens, and the deploy key retired.
 
@@ -224,7 +224,7 @@ Nothing yet. A chosen approach would change [specs/behaviors/suggestions.md § W
 
 | Approach | Stored credentials | What an attacker gets |
 | --- | --- | --- |
-| Today | Deploy key with write; personal token (Pull requests: write) | Push any branch the ruleset allows (not `main`); open, comment on and close pull requests, shown as the token's owner |
+| Today | Deploy key with write; personal token (Pull requests: write; Contents: read is needed too, found 2026-12-23) | Push any branch the ruleset allows (not `main`); open, comment on and close pull requests, shown as the token's owner |
 | A, stage 1 | Client secret; live user tokens (Metadata: read) | Read the data repository's metadata as each signed-in person, for up to 8 hours. The client secret alone mints nothing without a person authorizing |
 | A, stages 2 to 4 | Also the private key; user tokens with Contents and Pull requests write | Mint installation tokens with every permission the app has, on every repository it is installed on, until the key is rotated: push branches, open and close pull requests, merge them if the ruleset allows the app; and act as each signed-in maintainer, within the app's permissions, for up to 8 hours |
 | B2 | Today's set plus A's | Both |
@@ -245,7 +245,7 @@ Limits that apply to A (judgment): install the app on the data repository only; 
 - Who GitHub shows as the merge commit's author and as "merged by" when the merge API is called with a user token. The docs say requests are attributed to the user.
 - The bot account's name and email for commits made with an installation token.
 - Whether an `http://localhost` callback URL is allowed.
-- Whether adding a permission to an installed app needs the installer to approve it again.
+- Whether adding a permission to an installed app needs the installer to approve it again. As GitHub describes it, yes: the app's owner adds the permission in the app's settings, and the organization then accepts the new permission on the installation; until then the installation keeps the old ones. Contents (read) is the first such change (2026-12-23); the acceptance is to be seen on the sandbox.
 - The deploy key as a ruleset bypass actor appears in the REST API's values but not on the ruleset settings page.
 - Not a docs question: what the data repository's ruleset requires besides a pull request and merge commits (approving reviews, status checks). If it requires an approval, an in-app accept needs one too.
 
