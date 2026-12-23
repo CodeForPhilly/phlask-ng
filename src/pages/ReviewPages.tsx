@@ -12,11 +12,13 @@ import { fieldRows, pointOf } from "@/lib/review.ts";
 import { issueKey } from "@/lib/suggestion.ts";
 import {
   GitsheetsApiError,
+  type SignInState,
   acceptSubmission,
   listSubmissions,
   loadSubmission,
   rejectSubmission,
   serverSyncs,
+  signInState,
 } from "@/lib/writes.ts";
 import { cn } from "@/lib/utils.ts";
 
@@ -47,9 +49,78 @@ function useServerSyncs(): boolean {
   return syncs;
 }
 
+/** With sign-in on, said to a signed-out person instead of the list (specs/screens/review.md § Signing in). */
+export const SIGN_IN_SENTENCE =
+  "Only people with access to the data repository can see the suggestions waiting for review.";
+
+const PROVIDER_NAMES: Record<string, string> = { github: "GitHub" };
+
+/** What /auth/me says; `null` while loading and whenever sign-in is off. */
+function useSignIn(): SignInState | null {
+  const [state, setState] = useState<SignInState | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void signInState(controller.signal).then((value) => {
+      if (!controller.signal.aborted) {
+        setState(value);
+      }
+    });
+    return () => controller.abort();
+  }, []);
+  return state;
+}
+
+/** Who is signed in and a sign-out button; or the sign-in button, with the sentence when the list was refused. */
+function SignInBar({
+  me,
+  returnTo,
+  prompt,
+}: {
+  me: SignInState | null;
+  returnTo: string;
+  prompt: boolean;
+}) {
+  if (me === null) {
+    return null;
+  }
+  if (me.signedIn) {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm" data-sign-in="signed-in">
+        <span>
+          Signed in as <strong>{me.login ?? me.name}</strong>
+        </span>
+        <form method="post" action="/auth/logout">
+          <button
+            type="submit"
+            className="min-h-11 rounded-md border border-border px-4 hover:bg-muted"
+          >
+            Sign out
+          </button>
+        </form>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 space-y-3" data-sign-in="signed-out">
+      {prompt && <p>{SIGN_IN_SENTENCE}</p>}
+      <div className="flex flex-wrap gap-3">
+        {me.providers.map((provider) => (
+          <a
+            key={provider.id}
+            href={`${provider.loginPath}?return=${encodeURIComponent(returnTo)}`}
+            className="inline-flex min-h-11 items-center rounded-md bg-slate-800 px-4 font-semibold text-white hover:bg-slate-700"
+          >
+            Sign in with {PROVIDER_NAMES[provider.id] ?? provider.id}
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 type Load<T> =
   | { status: "loading" }
-  | { status: "error"; message: string }
+  | { status: "error"; message: string; httpStatus: number | null }
   | { status: "ready"; value: T };
 
 /** Loads once, and again on `retry`, as the map page loads its data. */
@@ -61,7 +132,11 @@ function useLoad<T>(load: (signal: AbortSignal) => Promise<T>): [Load<T>, () => 
       (value) => setState({ status: "ready", value }),
       (error: unknown) => {
         if (!controller.signal.aborted) {
-          setState({ status: "error", message: problemText(error) });
+          setState({
+            status: "error",
+            message: problemText(error),
+            httpStatus: error instanceof GitsheetsApiError ? error.status : null,
+          });
         }
       },
     );
@@ -126,10 +201,20 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
 
 const MAINTAINERS_NOTE =
   "Anyone can read these. Only a maintainer running the app on their own computer can accept or reject them, for now.";
+/** With sign-in on, the list is not open to anyone: the first sentence goes. */
+const MAINTAINERS_NOTE_SIGNED_IN =
+  "Only a maintainer running the app on their own computer can accept or reject them, for now.";
+
+/** Whether the load was refused for want of a sign-in, with sign-in on. */
+function needsSignIn(state: Load<unknown>, me: SignInState | null): boolean {
+  return me !== null && !me.signedIn && state.status === "error" && state.httpStatus === 401;
+}
 
 export function ReviewListPage() {
   const [state, retry] = useLoad<SubmissionsBody>(listSubmissions);
   const syncs = useServerSyncs();
+  const me = useSignIn();
+  const prompt = needsSignIn(state, me);
   return (
     <Shell
       title="Suggestions to review"
@@ -139,16 +224,19 @@ export function ReviewListPage() {
         </Link>
       }
     >
-      <p className="mt-1 text-sm text-muted-foreground" data-review-note>
-        {MAINTAINERS_NOTE}
-        {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
-      </p>
+      <SignInBar me={me} returnTo="/review" prompt={prompt} />
+      {!prompt && (
+        <p className="mt-1 text-sm text-muted-foreground" data-review-note>
+          {me === null ? MAINTAINERS_NOTE : MAINTAINERS_NOTE_SIGNED_IN}
+          {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
+        </p>
+      )}
       {state.status === "loading" && (
         <p role="status" className="mt-4">
           Loading suggestions…
         </p>
       )}
-      {state.status === "error" && <Failure message={state.message} retry={retry} />}
+      {state.status === "error" && !prompt && <Failure message={state.message} retry={retry} />}
       {state.status === "ready" &&
         (state.value.submissions.length === 0 ? (
           <p className="mt-4" data-review-empty>
@@ -312,6 +400,7 @@ export function ReviewDetailPage() {
   const [failure, setFailure] = useState<string | null>(null);
   const [decided, setDecided] = useState<Decided | null>(null);
   const syncs = useServerSyncs();
+  const me = useSignIn();
 
   async function decide(event: FormEvent, action: "accept" | "reject") {
     event.preventDefault();
@@ -372,14 +461,16 @@ export function ReviewDetailPage() {
   }
 
   if (state.status !== "ready") {
+    const prompt = needsSignIn(state, me);
     return (
       <Shell title="Suggestion" back={back}>
+        <SignInBar me={me} returnTo={`/review/${id}`} prompt={prompt} />
         {state.status === "loading" ? (
           <p role="status" className="mt-4">
             Loading the suggestion…
           </p>
         ) : (
-          <Failure message={state.message} retry={retry} />
+          !prompt && <Failure message={state.message} retry={retry} />
         )}
       </Shell>
     );
@@ -411,6 +502,7 @@ export function ReviewDetailPage() {
           </>
         )}
       </p>
+      <SignInBar me={me} returnTo={`/review/${detail.id}`} prompt={false} />
       {detail.changes.map((change) => (
         <ChangeTable key={`${change.sheet}/${change.path}`} change={change} />
       ))}
@@ -427,7 +519,7 @@ export function ReviewDetailPage() {
       )}
 
       <p className="mt-4 text-sm text-muted-foreground">
-        {MAINTAINERS_NOTE}
+        {me === null ? MAINTAINERS_NOTE : MAINTAINERS_NOTE_SIGNED_IN}
         {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
       </p>
       <div className="mt-2 grid gap-4 sm:grid-cols-2">

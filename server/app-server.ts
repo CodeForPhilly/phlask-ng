@@ -7,6 +7,8 @@
 // - A file of the build: that file. /assets/ files carry a content hash and
 //   are cached for good; everything else is revalidated.
 // - Anything else (a GET or HEAD): index.html, so /review/<id> loads.
+// - /auth/…: sign-in, when it is on (specs/behaviors/sign-in.md); with it
+//   off, nothing is different: such a path gets index.html like any other.
 // - /healthz and /readyz: for probes, under any Host, with no data
 //   (specs/deployment.md § Health). /syncz: the sync's state, the same way
 //   (specs/behaviors/sync.md § Status).
@@ -22,9 +24,10 @@ import path from "node:path";
 import { isLoopbackHost, localBackend, parseHost } from "gitsheets-api";
 import { createNodeHandler } from "gitsheets-api/node";
 import { API_PREFIX } from "../src/lib/config.ts";
-import { authorize, beforeWrite } from "./authorize.ts";
+import { beforeWrite, makeAuthorize } from "./authorize.ts";
 import { branchTip } from "./data-repo.ts";
 import { type DataSync } from "./data-sync.ts";
+import { type SignIn } from "./sign-in.ts";
 
 export const DEFAULT_PORT = 4174;
 export const DEFAULT_HOST = "127.0.0.1";
@@ -52,6 +55,11 @@ export interface AppServerOptions {
    * it, its timer starts with the server and stops with it. Absent: off.
    */
   sync?: DataSync;
+  /**
+   * Sign-in (PHLASK_AUTH_PROVIDERS): the /auth routes, and the waiting list
+   * gated on a role. Absent: off, and the server is v0.3.0's.
+   */
+  signIn?: SignIn;
 }
 
 export interface AppServer {
@@ -166,7 +174,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const api = await createNodeHandler({
     prefix: API_PREFIX,
     backend: options.sync === undefined ? backend : options.sync.wrap(backend),
-    authorize,
+    authorize: makeAuthorize(options.signIn),
     beforeWrite,
   });
 
@@ -180,6 +188,9 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
         403,
         "This host name is not served. Add it to PHLASK_ALLOWED_HOSTS to serve it.",
       );
+      return;
+    }
+    if (options.signIn !== undefined && (await options.signIn.handle(request, response))) {
       return;
     }
     api(request, response, () => {

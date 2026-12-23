@@ -4,7 +4,15 @@
 //   read, submit              anyone (anonymous); submit also passes the spam checks
 //   accept, reject, write     only a request from this computer
 //
-// There are no accounts. "From this computer" is the data API's own local
+// With sign-in on (the app server, PHLASK_AUTH_PROVIDERS; `makeAuthorize`
+// with a gate), reading the waiting list (the submissions routes) also
+// needs a request from this computer, or a signed-in person whose role on
+// the data repository meets the setting: specs/behaviors/sign-in.md § Who
+// may see the waiting list. The rule reads the role only, never a provider's
+// token. With no gate (the default, the dev server, `vite preview`) it is
+// v0.3.0's rule exactly.
+//
+// Accepting and rejecting need no account. "From this computer" is the data API's own local
 // check (`isLocalRequest`, what its `localAuthorize` uses), three checks
 // together: the connection comes from a loopback address, the Host header is
 // a loopback name, and an Origin header, when there is one, is that same host
@@ -18,6 +26,7 @@
 // `beforeWrite` adds what `authorize` cannot see, since it runs before the
 // body is read: a suggestion changes only the resources sheet.
 
+import { type IncomingMessage } from "node:http";
 import { type FastifyRequest } from "fastify";
 import {
   type Action,
@@ -28,6 +37,7 @@ import {
   isLocalRequest,
 } from "gitsheets-api";
 import { FORM_AGE_HEADER, FORM_TRAP_HEADER, MIN_FILL_MS } from "../src/lib/spam.ts";
+import { type Access, type Role, meetsRole } from "./sign-in.ts";
 
 /** What the rule reads from a request: the data API's local facts, and the two spam headers. */
 export interface RequestFacts extends LocalFacts {
@@ -39,7 +49,19 @@ export interface RequestFacts extends LocalFacts {
 
 export type Decision =
   | { allow: true; actor: Actor }
-  | { allow: false; status: 403; message: string };
+  | { allow: false; status: 401 | 403; message: string };
+
+/** What `authorize` asks the sign-in, when it is on. */
+export interface ReviewGate {
+  /** The least role that sees the waiting list. */
+  readonly reviewRole: Role;
+  access(request: IncomingMessage): Promise<Access>;
+}
+
+export const SIGN_IN_NEEDED = "Sign in to see the suggestions waiting for review.";
+export const NO_REVIEW_ACCESS = "You need access to the data repository to review suggestions.";
+export const ROLE_UNAVAILABLE =
+  "Your access to the data repository could not be checked just now. Try again in a minute.";
 
 export const ANONYMOUS: Actor = { kind: "anonymous" };
 /** Who accepts and rejects: the person at this computer. Commits name them `local-maintainer`. */
@@ -71,7 +93,36 @@ function checkSubmission(facts: RequestFacts): Decision {
   return { allow: true, actor: ANONYMOUS };
 }
 
-/** The rule. Pure: everything it needs is in `facts`. */
+/** A person's actor slug: `<provider>-<subject>`, in the characters the data API takes. */
+export function personSlug(provider: string, subject: string): string {
+  return `${provider}-${subject}`.replaceAll(/[^A-Za-z0-9._-]/gu, "_");
+}
+
+/** Who may read the waiting list with sign-in on, given what the sign-in knows. */
+export function decideWaitingList(
+  facts: RequestFacts,
+  access: Access | null,
+  reviewRole: Role,
+): Decision {
+  if (isLocalRequest(facts, "read")) {
+    return { allow: true, actor: LOCAL_MAINTAINER };
+  }
+  if (access === null || access.kind === "signed-out") {
+    return { allow: false, status: 401, message: SIGN_IN_NEEDED };
+  }
+  if (access.kind === "unavailable") {
+    return { allow: false, status: 403, message: ROLE_UNAVAILABLE };
+  }
+  if (!meetsRole(access.role, reviewRole)) {
+    return { allow: false, status: 403, message: NO_REVIEW_ACCESS };
+  }
+  return {
+    allow: true,
+    actor: { kind: "person", slug: personSlug(access.identity.provider, access.identity.subject) },
+  };
+}
+
+/** The rule with sign-in off (v0.3.0's). Pure: everything it needs is in `facts`. */
 export function decide(action: Action, facts: RequestFacts): Decision {
   switch (action) {
     case "read":
@@ -104,14 +155,38 @@ export function factsOf(request: FastifyRequest): RequestFacts {
   };
 }
 
-/** The data API's `authorize`: the rule above, refusing with `403` and its message. */
-export const authorize: Authorize = async (request, action) => {
-  const decision = decide(action, factsOf(request));
-  if (decision.allow) {
-    return decision.actor;
+/** Whether a request is one of the waiting list's reads: by the route it matched, not its raw path. */
+export function isWaitingListRead(request: FastifyRequest, action: Action): boolean {
+  if (action !== "read" || request.is404) {
+    return false;
   }
-  throw Object.assign(new Error(decision.message), { status: decision.status });
-};
+  const route = request.routeOptions?.url ?? "";
+  return /\/v0\/submissions(?:\/|$)/u.test(route);
+}
+
+/**
+ * The data API's `authorize`: the rule above, refusing with its status and
+ * message. With a gate (sign-in on), the waiting list's reads ask it.
+ */
+export function makeAuthorize(gate?: ReviewGate): Authorize {
+  return async (request, action) => {
+    const facts = factsOf(request);
+    let decision: Decision;
+    if (gate !== undefined && isWaitingListRead(request, action)) {
+      const access = isLocalRequest(facts, "read") ? null : await gate.access(request.raw);
+      decision = decideWaitingList(facts, access, gate.reviewRole);
+    } else {
+      decision = decide(action, facts);
+    }
+    if (decision.allow) {
+      return decision.actor;
+    }
+    throw Object.assign(new Error(decision.message), { status: decision.status });
+  };
+}
+
+/** The rule with sign-in off: the dev server's, `vite preview`'s, and the app server's by default. */
+export const authorize: Authorize = makeAuthorize();
 
 /** The data API's `beforeWrite`: a suggestion (a `submit`) changes the resources sheet only. */
 export const beforeWrite: BeforeWrite = (_request, { action, changes }) => {

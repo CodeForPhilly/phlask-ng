@@ -165,3 +165,53 @@ export async function serverSyncs(
     return false;
   }
 }
+
+/** Where the server says who is signed in (specs/behaviors/sign-in.md § /auth/me). */
+export const ME_PATH = "/auth/me";
+
+/** What /auth/me says, when sign-in is on. Display only: the server decides access. */
+export interface SignInState {
+  signedIn: boolean;
+  provider: string | null;
+  login: string | null;
+  name: string | null;
+  role: string | null;
+  providers: { id: string; loginPath: string }[];
+}
+
+/**
+ * Whether sign-in is on, and who is signed in; `null` when it is off or the
+ * server cannot tell (with it off the server answers the path with the app's
+ * page, and the dev server always does).
+ */
+export async function signInState(signal?: AbortSignal): Promise<SignInState | null> {
+  try {
+    const response = await fetch(ME_PATH, {
+      signal,
+      headers: { accept: "application/json" },
+      credentials: "same-origin",
+    });
+    if (!response.ok || !(response.headers.get("content-type") ?? "").includes("json")) {
+      return null;
+    }
+    const body = (await response.json()) as Partial<SignInState>;
+    if (typeof body.signedIn !== "boolean" || !Array.isArray(body.providers)) {
+      return null;
+    }
+    return {
+      signedIn: body.signedIn,
+      provider: typeof body.provider === "string" ? body.provider : null,
+      login: typeof body.login === "string" ? body.login : null,
+      name: typeof body.name === "string" ? body.name : null,
+      role: typeof body.role === "string" ? body.role : null,
+      providers: body.providers.filter(
+        (p): p is { id: string; loginPath: string } =>
+          typeof p?.id === "string" &&
+          typeof p.loginPath === "string" &&
+          p.loginPath.startsWith("/auth/"),
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
