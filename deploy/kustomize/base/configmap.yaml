@@ -39,3 +39,25 @@ data:
   #   PHLASK_DATA_GITHUB_TOKEN_FILE: "/etc/phlask-data-github-token/token"
   # The token never goes in this ConfigMap. The pull request's body links the
   # review page at the first host in PHLASK_ALLOWED_HOSTS, over https.
+  #
+  # Sign-in is off: the waiting list (/review) is open to anyone, as in
+  # v0.3.0. To make it need a GitHub sign-in with access to the data
+  # repository, register the GitHub App (specs/deployment.md § The GitHub
+  # App, deploy/github-app-manifest.example.json), seal the Secrets
+  # phlask-github-app (key client-secret) and phlask-auth-session (key
+  # session-secret), and set (specs/behaviors/sign-in.md):
+  #   PHLASK_PUBLIC_URL: "https://phlask.example.org"   # also in PHLASK_ALLOWED_HOSTS
+  #   PHLASK_AUTH_PROVIDERS: "github"
+  #   PHLASK_AUTH_GITHUB_CLIENT_ID: "Iv1.0000000000000000"   # the app's client id
+  #   PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE: "/etc/phlask-github-app/client-secret"
+  #   PHLASK_AUTH_SESSION_SECRET_FILE: "/etc/phlask-auth-session/session-secret"
+  #   PHLASK_AUTH_REVIEW_ROLE: "read"   # read, triage, write, maintain or admin
+  #   PHLASK_AUTH_ME_ORIGINS: ""        # origins allowed to read /auth/me; none by default
+  # Sessions are kept in memory: a restart of the pod signs everyone out.
+  #
+  # Pull requests as the GitHub App, instead of the personal token: with pull
+  # requests on, add key private-key.pem to the phlask-github-app Secret,
+  # remove PHLASK_DATA_GITHUB_TOKEN_FILE (the server refuses both), and set:
+  #   PHLASK_GITHUB_APP_ID: "000000"   # the app's numeric id
+  #   PHLASK_GITHUB_APP_PRIVATE_KEY_FILE: "/etc/phlask-github-app/private-key.pem"
+  # None of these values is secret but the files'.

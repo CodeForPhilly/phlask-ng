@@ -115,7 +115,8 @@ One rule, in [`server/authorize.ts`](server/authorize.ts), for the dev server, `
 
 | What | Who |
 | --- | --- |
-| Read the map's data, and the open suggestions | Anyone who can reach the server |
+| Read the map's data | Anyone who can reach the server |
+| Read the open suggestions | Anyone, unless the app server has [sign-in](#sign-in-with-github) on: then a signed-in person with access to the data repository, or someone on the server's computer |
 | Suggest | Anyone, when the spam checks below pass |
 | Accept, reject (and direct writes, which the app never uses) | Only someone on the computer the server runs on |
 
@@ -285,7 +286,24 @@ With sync on, the app server can also open a pull request on GitHub for each sug
 - **The token is for pull requests only.** Make a fine-grained token on the data repository alone with "Pull requests: Read and write". Git keeps using the deploy key, so the token needs no Contents access. Keep it in a file (a mounted Secret on a cluster), never in the environment; the server never logs it or shows it.
 - **The upstream must be the data repository on github.com** (`git@github.com:owner/repo.git` or its https address), and sync must be on, or the server refuses to start.
 - **The body links the review page** at the first host in `PHLASK_ALLOWED_HOSTS`, over https.
-- **A failed call never fails the visitor's request.** Each pass retries what is missing (at most 6 calls a pass, waiting out rate limits), and `/syncz` shows `pullRequests`, how many wait, the problem in plain words, and the last clean pass.
+- **A failed call never fails the visitor's request.** Each pass retries what is missing (at most 6 calls a pass, waiting out rate limits), and `/syncz` shows `pullRequests`, how many wait, the problem in plain words, the last clean pass, and which credential is used (`pullRequestCredential`).
+- **Or open them as the GitHub App,** instead of with a personal token: set `PHLASK_GITHUB_APP_ID` and `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE` and unset the token file. The server mints a one-hour installation token narrowed to the data repository and "Pull requests: write", and renews it before it runs out.
+- **The body links the review page** at `PHLASK_PUBLIC_URL` when it is set.
+
+### Sign in with GitHub
+
+The app server can make the waiting list (`/review`) need a GitHub sign-in, through one GitHub App installed on the data repository: anyone with `read` or more there sees it. Suggesting still needs no sign-in, and accepting and rejecting still need the server's own computer. It is off by default, and with it off nothing changes. The settings, the sessions and the rules are in [specs/behaviors/sign-in.md](specs/behaviors/sign-in.md); registering the app from [`deploy/github-app-manifest.example.json`](deploy/github-app-manifest.example.json) is in [specs/deployment.md § The GitHub App](specs/deployment.md#the-github-app).
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `PHLASK_AUTH_PROVIDERS` | `github` turns sign-in on | unset |
+| `PHLASK_PUBLIC_URL` | The server's public address; GitHub sends people back to it | unset |
+| `PHLASK_AUTH_GITHUB_CLIENT_ID` | The app's client id | unset |
+| `PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE`, `PHLASK_AUTH_SESSION_SECRET_FILE` | Files holding the app's client secret, and 32 or more random characters | unset |
+| `PHLASK_AUTH_REVIEW_ROLE` | The least role on the data repository that sees the list | `read` |
+| `PHLASK_AUTH_ME_ORIGINS` | Origins allowed to read `/auth/me` (who is signed in) from a browser | none |
+
+Sessions are kept in memory, so restarting the server signs everyone out. The tests sign in against a fake GitHub; to try it for real, register a free GitHub App of your own with `http://localhost:4174/auth/github/callback` as its callback (whether GitHub takes a localhost callback is not confirmed) and `PHLASK_PUBLIC_URL=http://localhost:4174`.
 
 ## Deploy
 
@@ -294,7 +312,7 @@ With sync on, the app server can also open a pull request on GitHub for each sug
 What a deployment needs to know, all in [specs/deployment.md](specs/deployment.md):
 
 - **One copy, one volume.** One replica, replaced by stopping the old pod first. With sync off (the base's default), the volume is the only copy of the suggestions and accepted changes; if it is lost, they are lost. With [sync](#sync-with-the-data-repository) on, they are in the data repository too.
-- **Nobody can review through the public address.** Accept and reject need a request from the pod's own loopback. Someone with the namespace's `deployment-admin` role can `kubectl port-forward` to the pod and review at `http://localhost:<port>/review`. With sync on, anyone with write access to the data repository can review there instead. Moderator sign-in is later work.
+- **Nobody can accept or reject through the public address.** Accept and reject need a request from the pod's own loopback. Someone with the namespace's `deployment-admin` role can `kubectl port-forward` to the pod and review at `http://localhost:<port>/review`. With sync on, anyone with write access to the data repository can review there instead. With [sign-in](#sign-in-with-github) on, the waiting list needs a GitHub sign-in; accepting and rejecting as the signed-in person is the next release.
 - **`PHLASK_ALLOWED_HOSTS` must name the public host**, or every request through the gateway is refused with `403`.
 - **The real data is private.** On the sample data the base needs nothing else. For the real data, set `PHLASK_DATA_UPSTREAM` and `PHLASK_DATA_SSH_KEY` in the ConfigMap and seal a Secret `phlask-data-deploy-key` with the key `id_ed25519`. Everyone who can reach the host can then read every record and every open suggestion.
 - **Reading is not limited.** Every map load and every review list is computed afresh, and nothing limits how often anyone asks. On 3,000 places the review list takes seconds of a core. The memory limit (768 MiB) keeps a burst from taking the node with it.
@@ -330,6 +348,7 @@ What a deployment needs to know, all in [specs/deployment.md](specs/deployment.m
 - An integration test that builds the static site from the sample data and checks its files, its data stamp, and that the places file is exactly what `gitsheets query resources --format=geojson` prints. It also checks that the app reads the same places from the files as from the API.
 - An integration test for the app server (`bun run start`): its files, the `index.html` fallback, the API with the same rule, and the host check.
 - Unit tests for a deployment's settings (the deploy key, the SSH command it makes, credentials kept out of messages, the sync settings and its failures in plain words), the app server's health answers, and that the image and the Kubernetes base use the server's Bun version, port and health paths and keep sync off.
+- An integration test for sign-in, against a fake GitHub on `127.0.0.1` that plays the web flow, the token refresh, `GET /user`, the permission endpoint and the app's installation tokens (checking each JWT with a key made in the test): sign-in off answers as before; the round trip with `state` and PKCE and the cookie's attributes; bad or reused `state` refused; the role and its 5-minute cache; refresh, and a refused refresh ending the session; logout's `Origin` check; `/auth/me` and its opt-in CORS; the loopback rule; a stub provider proving the seam; every start refusal; and no secret in any log or answer. Unit tests mint, cache and renew installation tokens with a clock moved by hand, and the pull request tests open pull requests as the app.
 - An integration test for sync, against local bare repositories as the upstream that refuse anything but a fast-forward: nothing pushed with sync off; a suggestion's branch pushed; accept and reject mirrored; a merge, a deleted branch, a new branch and added commits upstream followed; the timer; a fresh volume; an unreachable and a read-only upstream; divergence; an accept just after a merge upstream; `data:pull` refused; and every git command checked for anything forced.
 - Three browser tests that open the app in headless Chrome: one on the dev server, one on the static site served under `/phlask-ng/`, and one that suggests and reviews on a phone-sized screen. They check the map draws the expected number of places. The static one also checks the legend, a link to a place after a hard reload, the note in place of suggestions, and that nothing asks for the data API. The suggestion one sends a place by tapping the map, accepts it from the review screen and finds it on the map, rejects a suggested edit after it is refused under another host name, and shows a refusal by the data's own rule next to its field. They need Chrome at `/usr/bin/google-chrome` (or set `CHROME_PATH`) and the network, for the basemap. Set `SCREENSHOT_DIR` to keep the suggestion test's screenshots.
 
@@ -345,11 +364,14 @@ Dockerfile              the app server's image (see Run it as a container)
 deploy/kustomize/base/  the Kubernetes base (see Deploy)
 contracts/              JSON Schema contracts for the records (source of truth)
 server/                 runs in Node or Bun, not the browser
-  settings.ts           reads the data settings
+  settings.ts           reads the data settings, and the server's own (sign-in, the public address)
   github-known-hosts    GitHub's published SSH host keys, for a deploy key
   data-repo.ts          makes and updates this checkout's data copy
   data-sync.ts          pushes to the upstream and follows it, with PHLASK_DATA_SYNC on
   pull-requests.ts      a GitHub pull request for each suggestion, with PHLASK_DATA_PULL_REQUESTS on
+  github-app.ts         the GitHub App's installation tokens, for pull requests as the app
+  sign-in.ts            sessions, the /auth routes, the role check (any provider)
+  github-sign-in.ts     signing in with GitHub, and the person's role on the data repository
   authorize.ts          who may read, suggest, accept and reject
   app-server.ts         serves the build and the data API from one origin
   sample-data.ts        the invented sample data
@@ -382,7 +404,8 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 ## Not built yet
 
 - Photos with a suggestion (see [What is not protected](#what-is-not-protected) for what it would take)
-- Sign-in, so maintainers can review from anywhere (with sync on, they can review in the data repository)
+- Accepting and rejecting in the app as the signed-in person (sign-in gates the waiting list only, for now; with sync on, maintainers can review in the data repository)
+- The static site's "signed in as" display (the server's `/auth/me` is ready for it)
 - Waking the sync from a webhook (a pull request merged or closed on GitHub reaches the server at its next fetch)
 - Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places

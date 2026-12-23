@@ -65,10 +65,11 @@ Made here (judgment, each in the spec):
 
 ## Validation
 
-- [ ] `bun run lint`, `bun run format:check`, `bun run typecheck` pass.
-- [ ] `bun run test` passes, the 160 earlier tests among them.
-- [ ] `bun run build` and `bun run build:static` pass.
-- [ ] `kubectl kustomize deploy/kustomize/base` renders with nothing new set.
+- [x] `bun run lint`, `bun run format:check`, `bun run typecheck` pass.
+- [x] `bun run test` passes: 194 tests across 18 files (v0.3.0: 160 across 16), the 160 earlier ones among them. Two earlier expectations changed with the settings' shape: the pull request settings now carry `app: null`.
+- [x] `bun run build` and `bun run build:static` pass (the static build on a fresh `PHLASK_DATA_DIR`); the static build holds no `/auth/me` call.
+- [x] `kubectl kustomize deploy/kustomize/base` renders the same four objects with nothing new set, the two new Secret volumes optional.
+- [ ] `bun scripts/serve.ts` end to end with sign-in on. Not run: the settings take only a github.com upstream, and nothing here may reach GitHub; the parts run together in the integration tests (`startAppServer` with the sign-in, against the fake), and `serve.ts` itself only for its refusals.
 - [ ] Against the real GitHub API with the registered app: sign-in, the role, a refresh after 8 hours, a person removed losing the list within 5 minutes, and a pull request opened, commented on and closed as the app.
 
 ## Risks / unknowns
@@ -81,6 +82,8 @@ Made here (judgment, each in the spec):
 
 - **Seams.** `IdentityProvider` (`authorizeUrl`, `finish`, `refresh`), `RoleResolver` (`resolve(session)`), `GithubActor` (`kind`, `token()`), in `server/sign-in.ts` and `server/github-app.ts`. A test proves `authorize` grants the list to a session from a stub provider with a stub resolver and no GitHub credentials.
 - **Later: Google and Microsoft Entra sign-in.** Would add an OIDC `IdentityProvider` each, `PHLASK_AUTH_<PROVIDER>_*` settings, and a role resolver that maps identities to roles from configuration. Would not change sessions, cookies, `/auth/me`, `/auth/logout`, `authorize`, or the app. Every GitHub action would be done as the app, with the person named in the text for the audit trail: a known trade against "merged as the person". Not designed: where the mapping lives, group claims.
+
+- **Validation counts** (2026-12-23): 34 new tests. `test/sign-in.integration.test.ts` (15): sign-in off answers as v0.3.0 (the list under the public name the same bytes as from the loopback, `/auth/…` the app's page, no cookie, no CORS); the round trip (authorize URL with `state`, `S256` challenge and the callback; the code exchange's verifier and secret in its body only; both cookies' exact attributes; the return path, and a foreign one sent to `/review`); a wrong, missing or reused `state`, no login cookie, or GitHub's `error` refused with no session; `read` sees the list and the detail, `none` gets the 403 sentence, signed out the 401 hint, the map and accept unchanged; a higher review role; the role cached 5 minutes and then read again (a person dropped loses the list); GitHub down when due (refused with the plain message, kept signed in); refresh after 8 hours, and a refused refresh ending the session; logout's `Origin` check and its cookie clearing; `/auth/me`'s exact fields and its CORS for a listed origin only; the loopback rule with sign-in on; the seam (a stub provider and resolver, no GitHub credentials, sees the list); plain cookies for a loopback http address; eight start refusals of `scripts/serve.ts` that name the setting and print no secret; and no client secret, session secret, token or session id in any log or body. `test/github-app.integration.test.ts` (5): mint, cache, renew 5 minutes before the hour (clock moved by hand), the JWT's claims checked against a key made in the test; one mint for calls at once; a JWT from another key refused with no secret in the error; a 404 mint looks the installation up again; a key that is not RSA PEM refused. `test/pull-requests.integration.test.ts` (+3): opened with an installation token only, narrowed, `/syncz` `github-app`; a refused mint shown as its problem and healed; the token file's path says `token-file`. `test/settings.test.ts` (+6), `test/authorize.test.ts` (+3), `test/deployment.test.ts` (+2): the settings and refusals, the pure waiting-list rule (including a non-GitHub identity), the base and the manifest.
 
 ## Follow-ups
 

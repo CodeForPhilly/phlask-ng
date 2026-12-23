@@ -51,6 +51,12 @@ spec:
             - name: github-token
               mountPath: /etc/phlask-data-github-token
               readOnly: true
+            - name: github-app
+              mountPath: /etc/phlask-github-app
+              readOnly: true
+            - name: auth-session
+              mountPath: /etc/phlask-auth-session
+              readOnly: true
           # /healthz reads nothing; /readyz checks the data clone is readable.
           # Both answer under the pod's address (specs/deployment.md § Health).
           # The first start clones the data before it listens: the startup
@@ -125,3 +131,23 @@ spec:
             items:
               - key: token
                 path: token
+        # The GitHub App's secrets (specs/deployment.md § The GitHub App):
+        # client-secret, read when PHLASK_AUTH_PROVIDERS=github, and
+        # private-key.pem, read when PHLASK_GITHUB_APP_ID is set. Either key
+        # may be absent. Not in this repository: the cluster repository seals
+        # it. Optional, so the base runs without it.
+        - name: github-app
+          secret:
+            secretName: phlask-github-app
+            optional: true
+            defaultMode: 0440
+        # The session secret, key session-secret: at least 32 random
+        # characters, read when sign-in is on. Optional, as above.
+        - name: auth-session
+          secret:
+            secretName: phlask-auth-session
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: session-secret
+                path: session-secret
