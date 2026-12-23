@@ -1,18 +1,19 @@
 ---
-status: draft
+status: done
 depends: [pull-request-per-suggestion]
-pr: null
+pr: 8
 specs:
   - specs/behaviors/suggestions.md
   - specs/behaviors/pull-requests.md
   - specs/screens/review.md
   - specs/deployment.md
 upstream-specs: []
-awaits:
-  - the operator's choice of approach and answers to the open questions below
+awaits: []
 ---
 
 # Plan: Sign-in and authorization for the app server (design exploration)
+
+**Decided, 2026-12-23:** the operator chose approach A, all of it ("let's do all of A"). Stages 1 and 2 are the work of [github-app-sign-in](github-app-sign-in.md) (v0.4.0); stages 3 and 4 are the next release. The decisions and their dates are recorded there. This note stays as the exploration it was.
 
 This is a design note, not yet a plan of work. The repo has no folder for design explorations, so it lives here as a plan with status `draft`. Nothing in it is built. When an approach is chosen, the specs change first and this file becomes that work's plan.
 

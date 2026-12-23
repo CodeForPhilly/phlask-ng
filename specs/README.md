@@ -9,6 +9,7 @@ The first features (the map, the data copy, the static demo) were built before t
 | [behaviors/suggestions.md](behaviors/suggestions.md) | Suggesting a place or a correction, reviewing it, who may do what, the data's policy, spam, the static site |
 | [behaviors/sync.md](behaviors/sync.md) | Pushing every write to the data's upstream and following it (`PHLASK_DATA_SYNC`): what is pushed, accepting in the data repository, divergence, failures, `/syncz` |
 | [behaviors/pull-requests.md](behaviors/pull-requests.md) | A pull request on GitHub for each suggestion (`PHLASK_DATA_PULL_REQUESTS`): opening, closing on GitHub as a reject, closing after a reject on the server, the token, failures |
+| [behaviors/sign-in.md](behaviors/sign-in.md) | Signing in with GitHub to see the waiting list (`PHLASK_AUTH_PROVIDERS`), sessions, roles, `/auth/me`, and the GitHub App that also opens the pull requests |
 | [screens/suggest.md](screens/suggest.md) | The suggestion form on the map |
 | [screens/review.md](screens/review.md) | The review screens for maintainers |
 | [deployment.md](deployment.md) | The app server as a container image and a Kubernetes base: settings, the data volume, health, what a cluster does not protect |

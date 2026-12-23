@@ -47,6 +47,13 @@ The server reads the settings it reads in a checkout ([README: Settings](../READ
 | `PHLASK_DATA_PULL_REQUESTS` | With sync on, `on` opens a pull request on GitHub for each suggestion ([behaviors/pull-requests.md](behaviors/pull-requests.md)) | `off`: no call to GitHub's API |
 | `PHLASK_DATA_GITHUB_TOKEN_FILE` | Path to a file holding the GitHub token for pull requests | unset |
 | `PHLASK_DATA_GITHUB_API` | GitHub's API, for a test double | `https://api.github.com` |
+| `PHLASK_PUBLIC_URL` | The server's public base URL: the sign-in callback, and the review link in pull requests | unset: the review link uses the first allowed host |
+| `PHLASK_GITHUB_APP_ID`, `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE` | With pull requests on, open them as the GitHub App instead of with the token file ([behaviors/pull-requests.md § The token, or the app](behaviors/pull-requests.md#the-token-or-the-app)) | unset |
+| `PHLASK_AUTH_PROVIDERS` | `github`: sign-in to see the waiting list ([behaviors/sign-in.md](behaviors/sign-in.md)) | unset: sign-in off, the list open as in v0.3.0 |
+| `PHLASK_AUTH_GITHUB_CLIENT_ID`, `PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE`, `PHLASK_AUTH_SESSION_SECRET_FILE` | The app's client id, and files holding its client secret and a session secret | unset |
+| `PHLASK_AUTH_REVIEW_ROLE` | The least role on the data repository that sees the waiting list | `read` |
+| `PHLASK_AUTH_ME_ORIGINS` | Origins allowed to read `/auth/me` from a browser | none |
+| `PHLASK_AUTH_GITHUB_WEB` | GitHub's web address, for a test double | `https://github.com` |
 
 **A private upstream signs in with an SSH deploy key**, not a token:
 
@@ -59,6 +66,53 @@ The server reads the settings it reads in a checkout ([README: Settings](../READ
 **Pull requests need a token, and the token does nothing else.** A deploy key cannot open a pull request, so `PHLASK_DATA_PULL_REQUESTS=on` needs a GitHub token as well: a fine-grained token on the data repository alone with "Pull requests: Read and write" (and the "Metadata: Read-only" GitHub always adds), or an equivalent GitHub App token. Git keeps using the deploy key: the token goes to GitHub's pull requests API only, never to git, so it needs no Contents access and cannot change the data. It is a file (`PHLASK_DATA_GITHUB_TOKEN_FILE`), for the same reasons the key is, read again before each pass so a rotated Secret is picked up. It is never logged, never in `/syncz` and never in an error; anything shaped like a GitHub token is redacted from GitHub's messages before they are logged ([behaviors/pull-requests.md § Settings](behaviors/pull-requests.md#settings)).
 
 **Nothing sensitive in logs.** The server logs the data's short name, branch and commit, and on a failed clone git's own message. A URL in any of its messages is shown without the user and password part (`https://***@host/…`), in case one was set in `PHLASK_DATA_UPSTREAM`. The key's contents are never read by the server; only `ssh` reads the file.
+
+**Sign-in and the app hold three more secrets,** each a file from a Secret, read once at start, never logged: the app's client secret, its private key, and a session secret. The app id and client id are not secret and go in the ConfigMap. Sessions are kept in memory: a pod restart signs everyone out, and nothing else is lost ([behaviors/sign-in.md § Sessions](behaviors/sign-in.md#sessions)).
+
+### The GitHub App
+
+One GitHub App, owned by the organization, installed on the data repository alone, does both sign-in and opening pull requests. [`deploy/github-app-manifest.example.json`](../deploy/github-app-manifest.example.json) registers it in one step with GitHub's manifest flow ([GitHub: Registering a GitHub App from a manifest](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)). It asks for this release's permissions only:
+
+| Permission | Why |
+| --- | --- |
+| Metadata: Read-only | Reading a person's role on the data repository |
+| Pull requests: Read and write | Listing, opening, commenting on and closing the suggestions' pull requests |
+
+No Contents (git stays on the deploy key; merging is the next release), no events, and the webhook is off (`hook_attributes.active: false`). `request_oauth_on_install` is `false`: GitHub's page does not call it recommended, and with it on, GitHub sends the installer to the callback with no `state` the server made, so the callback would refuse it anyway. "Expire user authorization tokens" stays on (GitHub's default, and what GitHub recommends).
+
+**To register and install it** (a person, with owner rights on the organization):
+
+1. Copy the example and replace every `https://phlask.example.org` with the deployment's `PHLASK_PUBLIC_URL`. `callback_urls` must be exactly `<PHLASK_PUBLIC_URL>/auth/github/callback`. Keep `public: false`.
+2. Save this as a local HTML file next to it, put the manifest's JSON in the `value` (or paste it into the box), open the file in a browser signed in to GitHub, and press the button:
+
+   ```html
+   <form action="https://github.com/organizations/ORGANIZATION/settings/apps/new?state=ANY-RANDOM-WORD" method="post">
+     <textarea name="manifest" rows="20" cols="80">PASTE THE MANIFEST JSON HERE</textarea>
+     <button type="submit">Create the GitHub App</button>
+   </form>
+   ```
+
+   (`ORGANIZATION` is the organization's login.) GitHub shows the app's settings for a last look; create it.
+3. GitHub redirects to the manifest's `redirect_url` (`<PHLASK_PUBLIC_URL>/github-app-registered`) with `?code=…&state=…`. The server has no route for it and shows the app's page (or, if it is not deployed yet, nothing loads); either is fine: check `state` is your word, and copy `code` from the address bar. Within one hour (GitHub's limit for the whole flow), exchange it, on your own computer:
+
+   ```sh
+   curl -sS -X POST -H 'Accept: application/vnd.github+json' \
+     https://api.github.com/app-manifests/CODE/conversions > app.json
+   ```
+
+   `app.json` holds `id`, `client_id`, `client_secret` and `pem` (the private key), among others ([GitHub: Create a GitHub App from a manifest](https://docs.github.com/en/rest/apps/apps#create-a-github-app-from-a-manifest)).
+4. Install the app: on its page (`https://github.com/apps/<slug>`), **Install**, choose the organization, **Only select repositories**, and pick the data repository alone.
+5. Seal two Secrets for the cluster, from `app.json`, and then delete `app.json`:
+
+   | Secret | Key | Value |
+   | --- | --- | --- |
+   | `phlask-github-app` | `private-key.pem` | `pem` |
+   | `phlask-github-app` | `client-secret` | `client_secret` |
+   | `phlask-auth-session` | `session-secret` | 48 random characters, made fresh (`openssl rand -base64 36`) |
+
+6. In the ConfigMap: `PHLASK_PUBLIC_URL`, `PHLASK_GITHUB_APP_ID` (`id`), `PHLASK_AUTH_GITHUB_CLIENT_ID` (`client_id`), and the file settings as the base's comments show. For pull requests as the app, remove `PHLASK_DATA_GITHUB_TOKEN_FILE` in the same change (the server refuses both), then revoke the old personal token.
+
+Rotating: the private key and client secret are regenerated on the app's settings page (GitHub keeps more than one valid while you swap), resealed, and the pod restarted. A new session secret signs everyone out.
 
 ### The data folder
 
@@ -94,10 +148,10 @@ Two answers, outside `/api`, for probes. Both answer `GET` and `HEAD` only, for 
 
 The rule is unchanged ([behaviors/suggestions.md § Who may do what](behaviors/suggestions.md#who-may-do-what)): anyone who reaches the server reads and suggests; only a request from the server's own loopback, under a loopback `Host`, accepts or rejects.
 
-- **Through the public address, nobody can accept or reject.** Requests come through the cluster's gateway, from its address, under the public host name: both checks refuse them, and the review screen explains it. Moderator sign-in is later work.
+- **Through the public address, nobody can accept or reject.** Requests come through the cluster's gateway, from its address, under the public host name: both checks refuse them, and the review screen explains it. With sign-in on, a signed-in person with access to the data repository sees the waiting list; accepting and rejecting as that person is the next release.
 - **Someone who can `kubectl port-forward` to the pod, or `kubectl exec` into it, can.** Those requests arrive on the pod's own loopback. On the sandbox cluster that is whoever holds the namespace's `deployment-admin` role. With sync off, that role is the only way to moderate a deployed copy.
 - **With sync on, anyone with write access to the data repository can moderate there**: merging a suggestion's branch accepts it, deleting the branch rejects it ([behaviors/sync.md § Accepting in the data repository](behaviors/sync.md#accepting-in-the-data-repository)). With pull requests on, the server opens the pull request, and closing it without merging rejects ([behaviors/pull-requests.md](behaviors/pull-requests.md)). If the data repository lets its data branch change only through a pull request merged with a merge commit, accepting on the server cannot push, and GitHub is the place to accept. That is the way for maintainers who are not on the pod. It is GitHub's access rule, not a sign-in to the server, which still lets nobody review through the public address.
-- **Reading is not limited, and it is not cheap.** Anyone who reaches the server can load the places and the list of open suggestions as often as they like, and both are computed afresh for every request. With 3,000 places and 40 open suggestions, one request for the list took about 5 seconds of a core, and 20 clients at once took the container to about 440 MiB. There is no rate limit or cache in front; the memory limit bounds the damage, and a pod that reaches it restarts with its volume intact.
+- **Reading is not limited, and it is not cheap.** Anyone who reaches the server can load the places, and (with sign-in off) the list of open suggestions, as often as they like, and both are computed afresh for every request. With 3,000 places and 40 open suggestions, one request for the list took about 5 seconds of a core, and 20 clients at once took the container to about 440 MiB. There is no rate limit or cache in front; the memory limit bounds the damage, and a pod that reaches it restarts with its volume intact.
 - `PHLASK_ALLOWED_HOSTS` must name the deployment's public host name, or every public request is refused with `403`. Naming it lets the server answer that name; it gives requests under it no more than anonymous rights.
 
 ### The Kubernetes base
@@ -106,10 +160,11 @@ The rule is unchanged ([behaviors/suggestions.md § Who may do what](behaviors/s
 
 - **No** `Namespace`, `Gateway`, `HTTPRoute` or host name: the cluster repository owns them, and a host per branch is a decision made there.
 - **The image tag** is set by the kustomization's `images:` entry, so the cluster repository pins a released tag.
-- **Sync is off, and so are pull requests.** The ConfigMap carries a commented example of turning each on; sync needs the deploy key to have write access, pull requests a token.
+- **Sync is off, and so are pull requests and sign-in.** The ConfigMap carries a commented example of turning each on; sync needs the deploy key to have write access, pull requests a token or the GitHub App, sign-in the GitHub App and a session secret.
 - **The Secret** `phlask-data-deploy-key`, key `id_ed25519` (the private half of a deploy key on the data repository: read-only, or with write access for sync), is mounted at `/etc/phlask-data-deploy-key` and marked optional, so the base runs on sample data without it. It is not in this repository. A deployment that reads the private data sets `PHLASK_DATA_UPSTREAM` to the SSH address and `PHLASK_DATA_SSH_KEY` to `/etc/phlask-data-deploy-key/id_ed25519`, and seals the Secret for its cluster.
 - **The container** runs as `1000:1000`, not root, with no privilege escalation, every capability dropped, a read-only root filesystem, the runtime's default seccomp profile, and no service account token. The volume is made writable for group `1000`.
 - **The Secret** `phlask-data-github-token`, key `token` (a GitHub token with "Pull requests: Read and write" on the data repository alone), is mounted at `/etc/phlask-data-github-token` and marked optional, so the base runs without it. It is not in this repository. A deployment that opens pull requests sets `PHLASK_DATA_PULL_REQUESTS` to `on` and `PHLASK_DATA_GITHUB_TOKEN_FILE` to `/etc/phlask-data-github-token/token`, and seals the Secret for its cluster.
+- **The Secrets** `phlask-github-app` (keys `private-key.pem` and `client-secret`) and `phlask-auth-session` (key `session-secret`) are mounted at `/etc/phlask-github-app` and `/etc/phlask-auth-session`, optional, and read only when the settings name them ([The GitHub App](#the-github-app)). They are not in this repository.
 - **Probes:** startup and liveness on `/healthz`, readiness on `/readyz`.
 - **Resources:** CPU and memory requests and a memory limit, sized from the measured idle and peak memory of the container (recorded in the base).
 - **Volume:** `ReadWriteOnce`, on a storage class that keeps the disk when the claim is deleted, since the disk holds the only copy of the suggestions.
@@ -120,7 +175,9 @@ Pushing a tag `v*` builds the image and pushes `ghcr.io/codeforphilly/phlask-ng:
 
 ### Not built
 
-- Moderator sign-in: until then, moderation needs access to the pod, or, with sync on, write access to the data repository.
+- Accepting and rejecting in the app as the signed-in person (the next release): until then, moderation needs access to the pod, or, with sync on, write access to the data repository.
+- Git over HTTPS with the app, and retiring the deploy key (the next release).
+- Sessions that survive a restart.
 - Backups of the volume. With sync on the upstream holds everything pushed; with it off, the volume is the only copy.
 - Waking the sync from a webhook: the server fetches on its timer only, so a pull request merged or closed on GitHub reaches the server within one interval.
 - More than one replica.

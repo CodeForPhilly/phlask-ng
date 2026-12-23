@@ -9,16 +9,29 @@ In the static build both show the note in [behaviors/suggestions.md § The stati
 
 ## Data Requirements
 
-From the data API: `GET /v0/submissions` (the list) and `GET /v0/submissions/{id}` (the detail: each record before and after, `check`, and `pullRequest` when the server opens pull requests). Both are reads, open to anyone ([behaviors/suggestions.md § Who may do what](../behaviors/suggestions.md#who-may-do-what)). Accepting and rejecting are `POST /v0/submissions/{id}/accept` and `/reject`.
+From the data API: `GET /v0/submissions` (the list) and `GET /v0/submissions/{id}` (the detail: each record before and after, `check`, and `pullRequest` when the server opens pull requests). Both are reads, open to anyone unless sign-in is on, when they need a signed-in person with access to the data repository ([behaviors/sign-in.md](../behaviors/sign-in.md#who-may-see-the-waiting-list)). Accepting and rejecting are `POST /v0/submissions/{id}/accept` and `/reject`.
 
 From the server, outside the API: `GET /syncz`, only to know whether sync is on ([behaviors/sync.md § Status](../behaviors/sync.md#status-syncz)). When it cannot be read (the dev server answers it with the app's page; another origin sends no CORS headers), sync is taken to be off.
+
+From the server, outside the API: `GET /auth/me`, only to know whether sign-in is on and who is signed in. When it is not JSON (sign-in off: the server answers it with the app's page), sign-in is taken to be off and nothing below about signing in shows.
+
+### Signing in
+
+With sign-in on, at the top of the list and of the detail, under the heading:
+
+- **Signed out, and the list answers `401`:** one sentence, "Only people with access to the data repository can see the suggestions waiting for review.", and a **Sign in with GitHub** button, a link to `/auth/github/login?return=<this page>`. The list and its error state are not shown.
+- **Signed in, and the list answers `403`:** "You need access to the data repository to review suggestions." (or the server's message when the role could not be checked), then the signed-in line below.
+- **Signed in:** "Signed in as <login>" and a **Sign out** button (a form that posts to `/auth/logout`), then the list as it is today.
+- **Signed out, and the list loads anyway** (a request from the server's own computer): the list, and the Sign in button with no sentence.
+
+The button and the sign-out control are 44 pixels tall at least, like the screen's other buttons, and are real links and buttons, so a keyboard and a screen reader use them as such. No avatar is shown.
 
 ## Display Rules
 
 ### The list
 
 - A heading, "Suggestions to review", and a link back to the map.
-- A line saying that only a maintainer running the app on their own computer can accept or reject, for now. With sync on, a second sentence: "A maintainer can also accept one by merging its branch in the data repository, or reject it by deleting the branch."
+- A line saying that only a maintainer running the app on their own computer can accept or reject, for now. With sign-in off, it starts "Anyone can read these."; with it on, that sentence is left out. With sync on, a second sentence: "A maintainer can also accept one by merging its branch in the data repository, or reject it by deleting the branch."
 - One row per open submission, newest first: its subject, when it was sent, and whether it adds a place or changes one when the subject says so. Each row is a link to its detail.
 - No open submissions: "Nothing to review."
 - The list's loading and error states, with a "Try again" button.

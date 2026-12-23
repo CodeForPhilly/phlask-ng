@@ -139,7 +139,8 @@ Each failure is a log line: the branch, the problem, and git's own message with 
   "pullRequests": "off",
   "pullRequestsPending": 0,
   "pullRequestProblem": null,
-  "lastPullRequestAt": null
+  "lastPullRequestAt": null,
+  "pullRequestCredential": null
 }
 ```
 
@@ -147,7 +148,7 @@ Each failure is a log line: the branch, the problem, and git's own message with 
 - `pending`: how many branches on the upstream are behind the server's (to push or to delete).
 - `problem`: the last pass's problem, one of the phrases above, or `null`.
 - Times are ISO 8601 in UTC, or `null` when it has not happened since the server started.
-- `pullRequests` and the three fields after it: the pull requests for each suggestion ([pull-requests.md § Status](pull-requests.md#status)). `state`, `problem` and `pending` are about git alone.
+- `pullRequests` and the four fields after it: the pull requests for each suggestion ([pull-requests.md § Status](pull-requests.md#status)). `state`, `problem` and `pending` are about git alone.
 - With sync off: `{ "sync": "off" }`.
 
 `/readyz` does not change with sync: a server that cannot push is still ready to serve. A probe should not take it out of service for a network problem it can wait out.
