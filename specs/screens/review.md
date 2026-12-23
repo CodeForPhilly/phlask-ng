@@ -9,7 +9,7 @@ In the static build both show the note in [behaviors/suggestions.md § The stati
 
 ## Data Requirements
 
-From the data API: `GET /v0/submissions` (the list) and `GET /v0/submissions/{id}` (the detail: each record before and after, and `check`). Both are reads, open to anyone ([behaviors/suggestions.md § Who may do what](../behaviors/suggestions.md#who-may-do-what)). Accepting and rejecting are `POST /v0/submissions/{id}/accept` and `/reject`.
+From the data API: `GET /v0/submissions` (the list) and `GET /v0/submissions/{id}` (the detail: each record before and after, `check`, and `pullRequest` when the server opens pull requests). Both are reads, open to anyone ([behaviors/suggestions.md § Who may do what](../behaviors/suggestions.md#who-may-do-what)). Accepting and rejecting are `POST /v0/submissions/{id}/accept` and `/reject`.
 
 From the server, outside the API: `GET /syncz`, only to know whether sync is on ([behaviors/sync.md § Status](../behaviors/sync.md#status-syncz)). When it cannot be read (the dev server answers it with the app's page; another origin sends no CORS headers), sync is taken to be off.
 
@@ -25,7 +25,7 @@ From the server, outside the API: `GET /syncz`, only to know whether sync is on 
 
 ### The detail
 
-- The subject, when it was sent, its id, and a link back to the list. With sync on, also its branch (`gitsheets/submissions/<branch>/<id>`), so a maintainer can find it in the data repository.
+- The subject, when it was sent, its id, and a link back to the list. With sync on, also its branch (`gitsheets/submissions/<branch>/<id>`), so a maintainer can find it in the data repository. When the submission carries a `pullRequest` (pull requests on, [behaviors/pull-requests.md](../behaviors/pull-requests.md#the-review-screens)), after the branch: "pull request #<number>", a link to its address.
 - For each record it changes: whether it is a new place or a change to one, its path, and a table of fields:
   - New place: every field the record has, with its value.
   - Change: only the fields that differ, each with its value before and after.

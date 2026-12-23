@@ -13,6 +13,7 @@ Sync never force-pushes, never rewrites a branch, and never deletes a branch on 
 - The app server (`bun run start`, and so the image and the Kubernetes base): [`server/data-sync.ts`](../../server/data-sync.ts), started by [`scripts/serve.ts`](../../scripts/serve.ts).
 - The settings, [`server/settings.ts`](../../server/settings.ts).
 - The status answer `/syncz` and the review screens' note ([screens/review.md](../screens/review.md)).
+- With `PHLASK_DATA_PULL_REQUESTS=on`, a pull request on GitHub for each suggestion's branch: [pull-requests.md](pull-requests.md).
 - Not the dev server (`bun run dev`) or `vite preview`: they never push. Each says so when it starts with sync turned on. Not the static site.
 
 ## Details
@@ -90,7 +91,7 @@ With sync on, a maintainer who is not on the server's machine accepts a suggesti
 
 - The branch itself: GitHub keeps it unless it is deleted after the merge (by hand or by the repository's "Automatically delete head branches"). Kept, the server keeps its copy too, read as accepted. Deleted, the server deletes its copy at the next fetch; the change stays in `<branch>`.
 - **Squash and merge, and Rebase and merge, are not an accept.** They write new commits, so the suggestion's own commit never enters `<branch>`: the change reaches the map, but the suggestion stays listed as open. Delete its branch then, which rejects it.
-- **Rejecting in the data repository** is deleting the suggestion's branch (closing its pull request with "Delete branch", or by hand).
+- **Rejecting in the data repository** is deleting the suggestion's branch (closing its pull request with "Delete branch", or by hand). With `PHLASK_DATA_PULL_REQUESTS=on` the server opens each suggestion's pull request itself, and closing it without merging is enough: the server deletes the branch ([pull-requests.md § Closing on GitHub rejects](pull-requests.md#closing-on-github-rejects)).
 - Who may accept on the server is unchanged ([suggestions.md § Who may do what](suggestions.md#who-may-do-what)): only a request from the server's own machine. Accepting in the data repository needs write access to it, which is GitHub's rule, not the server's. Sync is not a sign-in.
 
 ### When the branch diverges
@@ -134,7 +135,11 @@ Each failure is a log line: the branch, the problem, and git's own message with 
   "lastFetchAt": "2026-12-22T15:04:00Z",
   "lastErrorAt": "2026-12-22T15:04:06Z",
   "pending": 2,
-  "diverged": []
+  "diverged": [],
+  "pullRequests": "off",
+  "pullRequestsPending": 0,
+  "pullRequestProblem": null,
+  "lastPullRequestAt": null
 }
 ```
 
@@ -142,6 +147,7 @@ Each failure is a log line: the branch, the problem, and git's own message with 
 - `pending`: how many branches on the upstream are behind the server's (to push or to delete).
 - `problem`: the last pass's problem, one of the phrases above, or `null`.
 - Times are ISO 8601 in UTC, or `null` when it has not happened since the server started.
+- `pullRequests` and the three fields after it: the pull requests for each suggestion ([pull-requests.md § Status](pull-requests.md#status)). `state`, `problem` and `pending` are about git alone.
 - With sync off: `{ "sync": "off" }`.
 
 `/readyz` does not change with sync: a server that cannot push is still ready to serve. A probe should not take it out of service for a network problem it can wait out.
