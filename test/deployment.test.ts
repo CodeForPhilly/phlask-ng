@@ -210,6 +210,24 @@ describe("the image and the base agree with the server", () => {
     expect(set).toEqual([]);
     expect(configmap).toContain('#   PHLASK_DATA_SYNC: "on"');
   });
+
+  test("the base keeps pull requests off; the token is an optional Secret file, never in the ConfigMap", () => {
+    const configmap = read("deploy/kustomize/base/configmap.yaml");
+    const set = configmap
+      .split("\n")
+      .filter((line) => /^\s+PHLASK_DATA_(?:PULL_REQUESTS|GITHUB_)/u.test(line));
+    expect(set).toEqual([]);
+    expect(configmap).toContain('#   PHLASK_DATA_PULL_REQUESTS: "on"');
+    expect(configmap).toContain(
+      '#   PHLASK_DATA_GITHUB_TOKEN_FILE: "/etc/phlask-data-github-token/token"',
+    );
+    const deployment = read("deploy/kustomize/base/deployment.yaml");
+    expect(deployment).toContain("secretName: phlask-data-github-token");
+    expect(deployment).toContain("mountPath: /etc/phlask-data-github-token");
+    const volume = deployment.slice(deployment.indexOf("- name: github-token\n          secret:"));
+    expect(volume).toContain("optional: true");
+    expect(volume).toContain("- key: token");
+  });
 });
 
 describe("sync failures in plain words (specs/behaviors/sync.md § When pushing fails)", () => {
