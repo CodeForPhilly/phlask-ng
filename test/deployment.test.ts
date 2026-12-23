@@ -256,7 +256,11 @@ describe("the image and the base agree with the server", () => {
       string,
       unknown
     >;
-    expect(manifest.default_permissions).toEqual({ metadata: "read", pull_requests: "write" });
+    expect(manifest.default_permissions).toEqual({
+      metadata: "read",
+      contents: "read",
+      pull_requests: "write",
+    });
     expect(manifest.default_events).toEqual([]);
     expect(manifest.hook_attributes).toMatchObject({ active: false });
     expect(manifest.public).toBe(false);

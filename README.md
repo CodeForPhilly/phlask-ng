@@ -283,16 +283,16 @@ With sync on, the app server can also open a pull request on GitHub for each sug
 | `PHLASK_DATA_GITHUB_API` | GitHub's API, for a test double | `https://api.github.com` |
 
 - **Merge the pull request with a merge commit to accept; close it without merging to reject.** The server then deletes the suggestion and its branch (only if nobody has pushed to the branch since). Squash and rebase merges do not accept it. Rejecting on the server closes the pull request with a short comment.
-- **The token is for pull requests only.** Make a fine-grained token on the data repository alone with "Pull requests: Read and write". Git keeps using the deploy key, so the token needs no Contents access. Keep it in a file (a mounted Secret on a cluster), never in the environment; the server never logs it or shows it.
+- **The token is for pull requests only.** Make a fine-grained token on the data repository alone with "Pull requests: Read and write" and "Contents: Read-only". Git keeps using the deploy key, so the token never needs to write Contents; it needs to read them because GitHub will not open a pull request whose branches the token cannot read (`422 Validation Failed (not all refs are readable)`, seen on 2026-12-23). Keep it in a file (a mounted Secret on a cluster), never in the environment; the server never logs it or shows it.
 - **The upstream must be the data repository on github.com** (`git@github.com:owner/repo.git` or its https address), and sync must be on, or the server refuses to start.
 - **The body links the review page** at the first host in `PHLASK_ALLOWED_HOSTS`, over https.
 - **A failed call never fails the visitor's request.** Each pass retries what is missing (at most 6 calls a pass, waiting out rate limits), and `/syncz` shows `pullRequests`, how many wait, the problem in plain words, the last clean pass, and which credential is used (`pullRequestCredential`).
-- **Or open them as the GitHub App,** instead of with a personal token: set `PHLASK_GITHUB_APP_ID` and `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE` and unset the token file. The server mints a one-hour installation token narrowed to the data repository and "Pull requests: write", and renews it before it runs out.
+- **Or open them as the GitHub App,** instead of with a personal token: set `PHLASK_GITHUB_APP_ID` and `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE` and unset the token file. The server mints a one-hour installation token narrowed to the data repository and to Metadata (read), Contents (read) and Pull requests (write), and renews it before it runs out. An app registered before v0.4.1 needs "Contents: Read-only" added on its settings page, and the organization then accepts the new permission on the installation ([specs/deployment.md § The GitHub App](specs/deployment.md#the-github-app)).
 - **The body links the review page** at `PHLASK_PUBLIC_URL` when it is set.
 
 ### Sign in with GitHub
 
-The app server can make the waiting list (`/review`) need a GitHub sign-in, through one GitHub App installed on the data repository: anyone with `read` or more there sees it. Suggesting still needs no sign-in, and accepting and rejecting still need the server's own computer. It is off by default, and with it off nothing changes. The settings, the sessions and the rules are in [specs/behaviors/sign-in.md](specs/behaviors/sign-in.md); registering the app from [`deploy/github-app-manifest.example.json`](deploy/github-app-manifest.example.json) is in [specs/deployment.md § The GitHub App](specs/deployment.md#the-github-app).
+The app server can make the waiting list (`/review`) need a GitHub sign-in, through one GitHub App installed on the data repository: anyone with `read` or more there sees it. Suggesting still needs no sign-in, and accepting and rejecting still need the server's own computer. It is off by default, and with it off nothing changes. With it on, every screen's header shows the signed-in person's avatar and name with a Sign out button, or a Sign in link ([specs/screens/account.md](specs/screens/account.md)). The settings, the sessions and the rules are in [specs/behaviors/sign-in.md](specs/behaviors/sign-in.md); registering the app from [`deploy/github-app-manifest.example.json`](deploy/github-app-manifest.example.json) is in [specs/deployment.md § The GitHub App](specs/deployment.md#the-github-app).
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
@@ -405,7 +405,7 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 
 - Photos with a suggestion (see [What is not protected](#what-is-not-protected) for what it would take)
 - Accepting and rejecting in the app as the signed-in person (sign-in gates the waiting list only, for now; with sync on, maintainers can review in the data repository)
-- The static site's "signed in as" display (the server's `/auth/me` is ready for it)
+- The static site's "signed in as" display (the app server's own pages show it; the server's `/auth/me` is ready for the static site)
 - Waking the sync from a webhook (a pull request merged or closed on GitHub reaches the server at its next fetch)
 - Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places

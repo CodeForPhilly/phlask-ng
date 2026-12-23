@@ -118,8 +118,8 @@ spec:
             items:
               - key: id_ed25519
                 path: id_ed25519
-        # A GitHub token, key token, with "Pull requests: Read and write" on
-        # the data repository alone, read when PHLASK_DATA_PULL_REQUESTS is on
+        # A GitHub token, key token, with "Pull requests: Read and write" and
+        # "Contents: Read-only" on the data repository alone, read when PHLASK_DATA_PULL_REQUESTS is on
         # (PHLASK_DATA_GITHUB_TOKEN_FILE). Used for the pull requests API only,
         # never by git. Not in this repository: the cluster repository seals
         # it. Optional, so the base runs without it.

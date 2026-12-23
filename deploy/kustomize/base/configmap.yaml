@@ -33,8 +33,9 @@ data:
   # each suggestion (merge it with a merge commit to accept, close it to
   # reject), seal a Secret phlask-data-github-token with key "token": a
   # fine-grained token on the data repository alone with "Pull requests: Read
-  # and write". Git keeps using the deploy key; the token is for GitHub's pull
-  # requests API only. Then set (specs/behaviors/pull-requests.md):
+  # and write" and "Contents: Read-only" (GitHub will not open a pull request
+  # for a token that cannot read its branches). Git keeps using the deploy
+  # key; the token is for GitHub's pull requests API only. Then set (specs/behaviors/pull-requests.md):
   #   PHLASK_DATA_PULL_REQUESTS: "on"
   #   PHLASK_DATA_GITHUB_TOKEN_FILE: "/etc/phlask-data-github-token/token"
   # The token never goes in this ConfigMap. The pull request's body links the
