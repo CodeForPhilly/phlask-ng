@@ -51,8 +51,8 @@ The server uses exactly one credential for the pull requests API, and `/syncz` n
 - **The GitHub App** (`PHLASK_GITHUB_APP_ID`, `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE`), the same app people sign in through ([sign-in.md](sign-in.md)). Before a pass the server makes sure it holds an installation token that is good for 5 more minutes; otherwise it mints one:
   1. A JSON web token, RS256, signed with the private key: `iat` 60 seconds ago, `exp` 9 minutes ahead, `iss` the app id. Made afresh for each mint, never kept.
   2. Once, then whenever a mint answers `404`: `GET <API>/repos/<owner>/<repo>/installation` with it, for the installation's id.
-  3. `POST <API>/app/installations/<id>/access_tokens` with it, narrowed to the data repository and to the permission the calls need: `{"repositories": ["<repo>"], "permissions": {"pull_requests": "write"}}`. The answer's `token` and `expires_at` (one hour) are kept in memory; with no readable `expires_at`, an hour is assumed.
-  Calls made at once share one mint. A mint that fails makes the pass's problem `the app could not get an installation token`, with GitHub's message logged (redacted), and is tried again at the next pass.
+  3. `POST <API>/app/installations/<id>/access_tokens` with it, narrowed to the data repository and to exactly the permissions the calls need ([below](#the-tokens-permissions)): `{"repositories": ["<repo>"], "permissions": {"metadata": "read", "contents": "read", "pull_requests": "write"}}`. The answer's `token` and `expires_at` (one hour) are kept in memory; with no readable `expires_at`, an hour is assumed.
+  Calls made at once share one mint. A mint that fails makes the pass's problem `the app could not get an installation token`, with GitHub's message logged (redacted), and is tried again at the next pass. A mint GitHub refuses with `422` (the installation does not grant a permission the server asks for: an app registered before Contents was added, whose new permission the organization has not accepted yet) makes it `the app is not granted the permissions it asks for (accept them on the installation)`.
 - **Both, or the app half-set:** the server does not start.
 
 The pull request calls themselves are the same whichever credential is used. With the app, GitHub shows the app's bot account as opening, commenting on and closing the pull requests.
@@ -64,9 +64,12 @@ A fine-grained personal access token on the data repository alone, or the GitHub
 | Permission | Why |
 | --- | --- |
 | Pull requests: Read and write | List, open and close pull requests, and comment on one (a pull request's comments are issue comments; GitHub takes "Pull requests: write" for them) |
+| Contents: Read-only | Opening a pull request: GitHub must find both its branches readable by the token |
 | Metadata: Read-only | GitHub adds it to every fine-grained token |
 
-Contents is not needed: the server pushes and deletes branches over SSH with the deploy key, never with the token.
+**Contents: Read-only is needed.** Found on the sandbox on 2026-12-23: with only Metadata (read) and Pull requests (write), `POST /repos/{owner}/{repo}/pulls` with an installation token was refused with `422 Validation Failed (not all refs are readable)`. GitHub checks that the token can read the head and base branches before it opens the pull request. v0.4.0's specs said Contents was not needed; that was wrong. Read is enough: the token still never pushes. The server pushes and deletes branches over SSH with the deploy key, never with the token, so the token cannot change the data.
+
+**An app or token made before this:** for an app already registered, its owner adds "Contents: Read-only" on the app's settings page (Permissions & events), and the organization then accepts the new permission on the installation (GitHub asks an owner to review and accept it; until then the installation keeps its old permissions). For a fine-grained token, edit it to add "Contents: Read-only" on the data repository.
 
 ### The calls
 
@@ -150,13 +153,16 @@ A call that fails leaves the suggestion taken and pushed, and the visitor's answ
 | `403` that is not a rate limit, or `404` (a fine-grained token without the repository, or without "Pull requests: write") | `the token cannot open pull requests` |
 | `403` or `429` with `Retry-After`, or with `X-RateLimit-Remaining: 0` and `X-RateLimit-Reset`, or saying "rate limit" | `rate limited until <time>` (ISO 8601, UTC) |
 | No answer (DNS, refused, timeout), or a `5xx` | `GitHub could not be reached` |
-| `422` when opening, with no open pull request to read back | `GitHub refused the pull request` |
+| `422` when opening, GitHub's message saying `not all refs are readable` | With the app: `the app cannot read the branches (grant it Contents: read)`. With the token file: `the token cannot read the branches (grant it Contents: read)` |
+| `422` when opening, otherwise, with no open pull request to read back | `GitHub refused the pull request` |
 | The token file cannot be read, or is empty, at a pass (the server started with it) | `the token file cannot be read` |
 | With the app: the installation could not be found, or a token could not be minted | `the app could not get an installation token` |
+| With the app: the mint refused with `422` | `the app is not granted the permissions it asks for (accept them on the installation)` |
 | Anything else (a redirect, an answer that is not JSON) | `the pull request call failed` |
 
 - **Rate limits.** The server makes no call before the time GitHub gave: `Retry-After` seconds from now, or `X-RateLimit-Reset`; a limit with no time waits 60 seconds.
-- After a failure that is not about one suggestion (anything but `422`), the rest of the pass makes no more calls.
+- After a failure that is not about one suggestion (anything but a `422` when opening, and that `422` too when it says the branches cannot be read, since every open would meet it), the rest of the pass makes no more calls. A `422` for unreadable branches is not read back by head: nothing was opened.
+- Every problem heals by itself: once the permission is granted, the next pass opens what is missing.
 - A pass whose fetch failed makes no calls either: what the server knows of the upstream is stale.
 
 ### Status
@@ -190,5 +196,5 @@ Each submission the data API returns (`GET /v0/submissions`, `GET /v0/submission
 **Local:**
 
 - **Git is the truth; GitHub's API is a notice board.** Accepting and rejecting are still a branch merged or deleted. The pull request tells people, and its close is turned into a branch delete, but no state lives only on GitHub or only in the server's memory.
-- **The token does one job.** It opens and closes pull requests. It never pushes, so it never needs Contents, and a leaked token cannot change the data. An installation token is narrowed to that one permission when it is minted.
+- **The token does one job.** It opens and closes pull requests. It never pushes, so it needs Contents to read only (GitHub's check on a new pull request's branches), never to write, and a leaked token cannot change the data. An installation token is narrowed to exactly Metadata (read), Contents (read) and Pull requests (write) when it is minted.
 - **Never twice, never lost.** Each pass asks GitHub before it opens, and opens what is missing, so a failure heals by itself.
