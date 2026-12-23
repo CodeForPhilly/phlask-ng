@@ -6,7 +6,7 @@ With `PHLASK_DATA_PULL_REQUESTS=on`, on top of sync ([sync.md](sync.md)), the ap
 
 It is off by default. With it off, the server makes no call to GitHub's API and behaves exactly as v0.2.0 did.
 
-Git still goes over SSH with the deploy key, as in v0.2.0. A token is used for GitHub's pull requests API alone, and never by git. A call that fails never fails a visitor's request, and is retried and shown.
+Git still goes over SSH with the deploy key, as in v0.2.0. A token is used for GitHub's pull requests API alone, and never by git: either a personal token from a file, or, when the GitHub App is configured, an installation token the app mints ([The token, or the app](#the-token-or-the-app)). A call that fails never fails a visitor's request, and is retried and shown.
 
 ## Applies To
 
@@ -24,25 +24,42 @@ Git still goes over SSH with the deploy key, as in v0.2.0. A token is used for G
 | `PHLASK_DATA_PULL_REQUESTS` | `off` or `on` | `off` |
 | `PHLASK_DATA_GITHUB_TOKEN_FILE` | Path to a file holding a GitHub token, and nothing else (surrounding white space is ignored) | unset |
 | `PHLASK_DATA_GITHUB_API` | GitHub's REST API base URL | `https://api.github.com` |
+| `PHLASK_GITHUB_APP_ID` | The GitHub App's id: open pull requests as the app ([sign-in.md](sign-in.md#settings)) | unset |
+| `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE` | Path to the app's private key (PEM) | unset |
 
 The server refuses to start, with a message naming the setting, when:
 
 - `PHLASK_DATA_PULL_REQUESTS=on` without `PHLASK_DATA_SYNC=on`: the pull request's branch would never reach GitHub.
-- `PHLASK_DATA_PULL_REQUESTS=on` without `PHLASK_DATA_GITHUB_TOKEN_FILE`.
+- `PHLASK_DATA_PULL_REQUESTS=on` with neither `PHLASK_DATA_GITHUB_TOKEN_FILE` nor the GitHub App (`PHLASK_GITHUB_APP_ID` and `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE`), or with both: the server uses one credential and will not guess which.
+- Only one of the app's two settings is set, the app id is not a number, or either is set while pull requests are off.
 - `PHLASK_DATA_PULL_REQUESTS=on` and `PHLASK_DATA_UPSTREAM` is not a repository on github.com the server can name as `owner/repo`: `git@github.com:owner/repo.git`, `ssh://git@github.com/owner/repo.git` or `https://github.com/owner/repo.git` (`.git` optional).
-- `PHLASK_DATA_GITHUB_TOKEN_FILE` or `PHLASK_DATA_GITHUB_API` is set while pull requests are off, so it would not be used (as `PHLASK_DATA_SSH_KEY` is refused without an SSH upstream).
+- `PHLASK_DATA_GITHUB_TOKEN_FILE` is set while pull requests are off, or `PHLASK_DATA_GITHUB_API` while neither pull requests nor GitHub sign-in is on, so it would not be used (as `PHLASK_DATA_SSH_KEY` is refused without an SSH upstream).
 - `PHLASK_DATA_GITHUB_API` is not an `https://` URL (`http://` is taken for a loopback host only, for tests), or carries a user name, a password, a query or a fragment.
-- The token file cannot be read, or is empty, when the server starts. The message names the setting and the path, never the file's contents.
+- The token file or the private key cannot be read, or is empty, or the key is not a PEM private key, when the server starts. The message names the setting and the path, never the file's contents.
 
 **The token is a file**, like the deploy key: on a cluster, a Secret mounted as a file. It is never in a ConfigMap, the process environment, a URL, a command line or the repository's config. The server reads the file before each pass that calls GitHub, so a rotated Secret is picked up without a restart.
 
 **The token is never shown.** It goes in the `Authorization` header of requests to the API's origin only; a redirect is not followed. Any text the server logs or keeps from a call (GitHub's message, a network error) has the token's value, and anything shaped like a GitHub token (`ghp_…`, `github_pat_…` and the like), replaced by `[redacted]` first. `/syncz` holds only the fixed phrases below.
 
-**The review link.** There is no setting for the server's public address. The first name in `PHLASK_ALLOWED_HOSTS`, over `https://`, is taken as it: `https://<host>/review/<id>`. With no allowed host, the body has no link.
+**The review link.** `PHLASK_PUBLIC_URL` when it is set: `<PHLASK_PUBLIC_URL>/review/<id>`. Otherwise, as in v0.3.0, the first name in `PHLASK_ALLOWED_HOSTS`, over `https://`: `https://<host>/review/<id>`. With neither, the body has no link.
+
+### The token, or the app
+
+The server uses exactly one credential for the pull requests API, and `/syncz` names its kind (`pullRequestCredential`: `token-file` or `github-app`), never its value.
+
+- **A token file** (`PHLASK_DATA_GITHUB_TOKEN_FILE`), as in v0.3.0: read before each pass.
+- **The GitHub App** (`PHLASK_GITHUB_APP_ID`, `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE`), the same app people sign in through ([sign-in.md](sign-in.md)). Before a pass the server makes sure it holds an installation token that is good for 5 more minutes; otherwise it mints one:
+  1. A JSON web token, RS256, signed with the private key: `iat` 60 seconds ago, `exp` 9 minutes ahead, `iss` the app id. Made afresh for each mint, never kept.
+  2. Once, then whenever a mint answers `404`: `GET <API>/repos/<owner>/<repo>/installation` with it, for the installation's id.
+  3. `POST <API>/app/installations/<id>/access_tokens` with it, narrowed to the data repository and to the permission the calls need: `{"repositories": ["<repo>"], "permissions": {"pull_requests": "write"}}`. The answer's `token` and `expires_at` (one hour) are kept in memory; with no readable `expires_at`, an hour is assumed.
+  Calls made at once share one mint. A mint that fails makes the pass's problem `the app could not get an installation token`, with GitHub's message logged (redacted), and is tried again at the next pass.
+- **Both, or the app half-set:** the server does not start.
+
+The pull request calls themselves are the same whichever credential is used. With the app, GitHub shows the app's bot account as opening, commenting on and closing the pull requests.
 
 ### The token's permissions
 
-A fine-grained personal access token (or a GitHub App's installation token) on the data repository alone, with:
+A fine-grained personal access token on the data repository alone, or the GitHub App installed on it alone, with:
 
 | Permission | Why |
 | --- | --- |
@@ -135,6 +152,7 @@ A call that fails leaves the suggestion taken and pushed, and the visitor's answ
 | No answer (DNS, refused, timeout), or a `5xx` | `GitHub could not be reached` |
 | `422` when opening, with no open pull request to read back | `GitHub refused the pull request` |
 | The token file cannot be read, or is empty, at a pass (the server started with it) | `the token file cannot be read` |
+| With the app: the installation could not be found, or a token could not be minted | `the app could not get an installation token` |
 | Anything else (a redirect, an answer that is not JSON) | `the pull request call failed` |
 
 - **Rate limits.** The server makes no call before the time GitHub gave: `Retry-After` seconds from now, or `X-RateLimit-Reset`; a limit with no time waits 60 seconds.
@@ -150,11 +168,13 @@ A call that fails leaves the suggestion taken and pushed, and the visitor's answ
   "pullRequests": "on",
   "pullRequestsPending": 1,
   "pullRequestProblem": "rate limited until 2026-12-23T16:00:00Z",
-  "lastPullRequestAt": "2026-12-23T15:04:05Z"
+  "lastPullRequestAt": "2026-12-23T15:04:05Z",
+  "pullRequestCredential": "github-app"
 }
 ```
 
-- `pullRequests`: `on` or `off`. With it off the other three are `0`, `null`, `null`.
+- `pullRequests`: `on` or `off`. With it off the other four are `0`, `null`, `null`, `null`.
+- `pullRequestCredential`: `token-file` or `github-app`; the kind, never the credential.
 - `pullRequestsPending`: open suggestions with no pull request known yet (not opened, or not read back since the server started), and rejects on the server whose pull request is not closed yet.
 - `pullRequestProblem`: the last pass's problem, one of the phrases above, or `null`.
 - `lastPullRequestAt`: the end of the last pass whose calls all succeeded, or `null`.
@@ -170,5 +190,5 @@ Each submission the data API returns (`GET /v0/submissions`, `GET /v0/submission
 **Local:**
 
 - **Git is the truth; GitHub's API is a notice board.** Accepting and rejecting are still a branch merged or deleted. The pull request tells people, and its close is turned into a branch delete, but no state lives only on GitHub or only in the server's memory.
-- **The token does one job.** It opens and closes pull requests. It never pushes, so it never needs Contents, and a leaked token cannot change the data.
+- **The token does one job.** It opens and closes pull requests. It never pushes, so it never needs Contents, and a leaked token cannot change the data. An installation token is narrowed to that one permission when it is minted.
 - **Never twice, never lost.** Each pass asks GitHub before it opens, and opens what is missing, so a failure heals by itself.

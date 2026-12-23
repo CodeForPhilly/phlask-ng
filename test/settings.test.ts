@@ -4,6 +4,7 @@ import {
   describeUpstream,
   githubRepository,
   readDataSettings,
+  readServerSettings,
 } from "../server/settings.ts";
 
 const root = "/work/phlask-ng";
@@ -169,6 +170,7 @@ describe("the pull request settings (specs/behaviors/pull-requests.md § Setting
       repo: "invented-org/invented-data",
       tokenFile: "/etc/token/token",
       apiUrl: "https://api.github.com",
+      app: null,
     });
     expect(
       readDataSettings(
@@ -183,6 +185,7 @@ describe("the pull request settings (specs/behaviors/pull-requests.md § Setting
       repo: "invented-org/invented-data",
       tokenFile: "/work/phlask-ng/keys/token",
       apiUrl: "http://127.0.0.1:9999",
+      app: null,
     });
   });
 
@@ -241,5 +244,162 @@ describe("the pull request settings (specs/behaviors/pull-requests.md § Setting
         /PHLASK_DATA_GITHUB_API must be/u,
       );
     }
+  });
+});
+
+describe("the GitHub App for pull requests", () => {
+  const upstream = "git@github.com:invented-org/invented-data.git";
+  const app = {
+    PHLASK_DATA_UPSTREAM: upstream,
+    PHLASK_DATA_SYNC: "on",
+    PHLASK_DATA_PULL_REQUESTS: "on",
+    PHLASK_GITHUB_APP_ID: "123456",
+    PHLASK_GITHUB_APP_PRIVATE_KEY_FILE: "/etc/phlask-github-app/private-key.pem",
+  };
+
+  test("the app in place of the token file", () => {
+    expect(readDataSettings(app, root).pullRequests).toEqual({
+      repo: "invented-org/invented-data",
+      tokenFile: null,
+      apiUrl: "https://api.github.com",
+      app: { appId: "123456", privateKeyFile: "/etc/phlask-github-app/private-key.pem" },
+    });
+  });
+
+  test("refused: both credentials, half the app, a bad id, or the app with pull requests off", () => {
+    expect(() =>
+      readDataSettings({ ...app, PHLASK_DATA_GITHUB_TOKEN_FILE: "/etc/token/token" }, root),
+    ).toThrow(/both PHLASK_DATA_GITHUB_TOKEN_FILE and the GitHub App/u);
+    expect(() => readDataSettings({ ...app, PHLASK_GITHUB_APP_ID: "" }, root)).toThrow(
+      /PHLASK_GITHUB_APP_PRIVATE_KEY_FILE is set without PHLASK_GITHUB_APP_ID/u,
+    );
+    expect(() =>
+      readDataSettings({ ...app, PHLASK_GITHUB_APP_PRIVATE_KEY_FILE: "" }, root),
+    ).toThrow(/PHLASK_GITHUB_APP_ID is set without PHLASK_GITHUB_APP_PRIVATE_KEY_FILE/u);
+    expect(() => readDataSettings({ ...app, PHLASK_GITHUB_APP_ID: "my-app" }, root)).toThrow(
+      /PHLASK_GITHUB_APP_ID is set to "my-app"/u,
+    );
+    expect(() => readDataSettings({ ...app, PHLASK_DATA_PULL_REQUESTS: "off" }, root)).toThrow(
+      /PHLASK_GITHUB_APP_ID is set but PHLASK_DATA_PULL_REQUESTS is not on/u,
+    );
+  });
+});
+
+const read = (env: Record<string, string>) =>
+  readServerSettings(env, root, readDataSettings(env, root));
+
+describe("readServerSettings: the public address and sign-in", () => {
+  const upstream = "git@github.com:invented-org/invented-data.git";
+  const on = {
+    PHLASK_DATA_UPSTREAM: upstream,
+    PHLASK_PUBLIC_URL: "https://phlask.example.org/",
+    PHLASK_AUTH_PROVIDERS: "github",
+    PHLASK_AUTH_GITHUB_CLIENT_ID: "Iv1.invented",
+    PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE: "/etc/phlask-github-app/client-secret",
+    PHLASK_AUTH_SESSION_SECRET_FILE: "/etc/phlask-auth-session/session-secret",
+  };
+
+  test("off by default: nothing set, sign-in off, no public address", () => {
+    expect(read({})).toEqual({ publicUrl: null, signIn: null });
+    expect(read({ PHLASK_PUBLIC_URL: "https://phlask.example.org" }).publicUrl).toBe(
+      "https://phlask.example.org",
+    );
+  });
+
+  test("on: the defaults, and every setting read", () => {
+    expect(read(on)).toEqual({
+      publicUrl: "https://phlask.example.org",
+      signIn: {
+        providers: ["github"],
+        sessionSecretFile: "/etc/phlask-auth-session/session-secret",
+        reviewRole: "read",
+        meOrigins: [],
+        repo: "invented-org/invented-data",
+        github: {
+          clientId: "Iv1.invented",
+          clientSecretFile: "/etc/phlask-github-app/client-secret",
+          webUrl: "https://github.com",
+          apiUrl: "https://api.github.com",
+        },
+      },
+    });
+    const all = read({
+      ...on,
+      PHLASK_AUTH_PROVIDERS: " GitHub ",
+      PHLASK_AUTH_REVIEW_ROLE: "Triage",
+      PHLASK_AUTH_ME_ORIGINS: "https://www.example.org, http://localhost:5173",
+      PHLASK_AUTH_GITHUB_WEB: "http://127.0.0.1:9999/",
+      PHLASK_DATA_GITHUB_API: "http://127.0.0.1:9999",
+    }).signIn;
+    expect(all?.reviewRole).toBe("triage");
+    expect(all?.meOrigins).toEqual(["https://www.example.org", "http://localhost:5173"]);
+    expect(all?.github?.webUrl).toBe("http://127.0.0.1:9999");
+    expect(all?.github?.apiUrl).toBe("http://127.0.0.1:9999");
+  });
+
+  test("every refusal names its setting", () => {
+    const refusals: [Record<string, string>, RegExp][] = [
+      [{ ...on, PHLASK_AUTH_PROVIDERS: "google" }, /PHLASK_AUTH_PROVIDERS names "google"/u],
+      [{ ...on, PHLASK_PUBLIC_URL: "" }, /PHLASK_PUBLIC_URL is not set/u],
+      [{ ...on, PHLASK_PUBLIC_URL: "http://phlask.example.org" }, /PHLASK_PUBLIC_URL must be/u],
+      [
+        { ...on, PHLASK_PUBLIC_URL: "https://phlask.example.org/app" },
+        /PHLASK_PUBLIC_URL must be/u,
+      ],
+      [
+        { ...on, PHLASK_PUBLIC_URL: "https://a:b@phlask.example.org" },
+        /PHLASK_PUBLIC_URL must be/u,
+      ],
+      [{ ...on, PHLASK_AUTH_GITHUB_CLIENT_ID: "" }, /PHLASK_AUTH_GITHUB_CLIENT_ID is not set/u],
+      [
+        { ...on, PHLASK_AUTH_GITHUB_CLIENT_ID: "a b" },
+        /PHLASK_AUTH_GITHUB_CLIENT_ID is not a client id/u,
+      ],
+      [
+        { ...on, PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE: "" },
+        /PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE is not set/u,
+      ],
+      [
+        { ...on, PHLASK_AUTH_SESSION_SECRET_FILE: "" },
+        /PHLASK_AUTH_SESSION_SECRET_FILE is not set/u,
+      ],
+      [{ ...on, PHLASK_AUTH_REVIEW_ROLE: "owner" }, /PHLASK_AUTH_REVIEW_ROLE is set to "owner"/u],
+      [
+        { ...on, PHLASK_AUTH_ME_ORIGINS: "http://www.example.org" },
+        /PHLASK_AUTH_ME_ORIGINS must be/u,
+      ],
+      [
+        { ...on, PHLASK_AUTH_ME_ORIGINS: "https://www.example.org/x" },
+        /PHLASK_AUTH_ME_ORIGINS must be/u,
+      ],
+      [{ ...on, PHLASK_AUTH_GITHUB_WEB: "http://github.com" }, /PHLASK_AUTH_GITHUB_WEB must be/u],
+      [{ ...on, PHLASK_DATA_UPSTREAM: "/srv/data.git" }, /not a repository on github.com/u],
+      [
+        { ...on, PHLASK_DATA_GITHUB_API: "http://api.github.com" },
+        /PHLASK_DATA_GITHUB_API must be/u,
+      ],
+    ];
+    for (const name of [
+      "PHLASK_AUTH_SESSION_SECRET_FILE",
+      "PHLASK_AUTH_REVIEW_ROLE",
+      "PHLASK_AUTH_ME_ORIGINS",
+      "PHLASK_AUTH_GITHUB_CLIENT_ID",
+      "PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE",
+      "PHLASK_AUTH_GITHUB_WEB",
+    ]) {
+      refusals.push([
+        { PHLASK_DATA_UPSTREAM: upstream, [name]: "https://x.example" },
+        new RegExp(`${name} is set but sign-in is off`, "u"),
+      ]);
+    }
+    for (const [env, message] of refusals) {
+      expect(() => read(env)).toThrow(message);
+    }
+  });
+
+  test("the API setting is taken for sign-in alone, without pull requests", () => {
+    expect(() =>
+      readDataSettings({ ...on, PHLASK_DATA_GITHUB_API: "https://api.example.org" }, root),
+    ).not.toThrow();
   });
 });

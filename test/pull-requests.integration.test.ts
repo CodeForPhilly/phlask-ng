@@ -6,10 +6,12 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type AppServer, SYNC_PATH, startAppServer } from "../server/app-server.ts";
 import { ensureDataRepo } from "../server/data-repo.ts";
+import { GithubAppTokens } from "../server/github-app.ts";
 import { DataSync, type SyncStatus, submissionPrefix } from "../server/data-sync.ts";
 import {
   MAX_CALLS_PER_PASS,
@@ -124,7 +126,13 @@ let copies = 0;
 async function startCopy(
   upstream: string,
   fake: FakeGithub,
-  options: { pullRequests?: boolean; now?: () => number; dataDir?: string } = {},
+  options: {
+    pullRequests?: boolean;
+    now?: () => number;
+    dataDir?: string;
+    token?: () => Promise<string>;
+    credential?: "token-file" | "github-app";
+  } = {},
 ): Promise<Copy> {
   copies += 1;
   const dataDir = options.dataDir ?? path.join(scratch, `copy-${copies}`);
@@ -150,7 +158,8 @@ async function startCopy(
           repo: REPO,
           branch: repo.ref,
           apiUrl: fake.url,
-          token: () => readTokenFile(tokenFile),
+          token: options.token ?? (() => readTokenFile(tokenFile)),
+          credential: options.credential,
           reviewBaseUrl: REVIEW_BASE,
           now: options.now,
           log,
@@ -598,6 +607,92 @@ describe("pull requests on: failures never fail the visitor and heal", () => {
     await copy.sync.sync();
     expect(fake.pulls.length).toBe(5);
     expect(await copy.status()).toMatchObject({ pullRequestsPending: 0, pullRequestProblem: null });
+  });
+});
+
+describe("pull requests as the GitHub App", () => {
+  // A key made for this run, never written to the repository.
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+
+  function appFake(upstream: string): FakeGithub {
+    const fake = newFake(upstream);
+    fake.appId = "123456";
+    fake.appPublicKey = keys.publicKey;
+    return fake;
+  }
+
+  test("opened with an installation token, never the personal token, and /syncz says github-app", async () => {
+    const upstream = await newUpstream();
+    const fake = appFake(upstream);
+    const app = new GithubAppTokens({
+      appId: fake.appId,
+      privateKey: keys.privateKey,
+      repo: REPO,
+      apiUrl: fake.url,
+    });
+    const copy = await startCopy(upstream, fake, { token: app.token, credential: "github-app" });
+    const id = await suggest(copy);
+    await copy.sync.settled();
+    expect(fake.pullsFor(`${BRANCH}${id}`).length).toBe(1);
+    const prCalls = fake.calls.filter((c) => c.path.startsWith(`/repos/${REPO}/pulls`));
+    expect(prCalls.length).toBeGreaterThan(1);
+    for (const each of prCalls) {
+      const bearer = /^Bearer (.+)$/u.exec(each.authorization ?? "")?.[1] ?? "";
+      expect(fake.isInstallationToken(bearer)).toBe(true);
+      expect(each.authorization).not.toContain(TOKEN);
+    }
+    // Narrowed to the data repository and the one permission the calls need.
+    expect(fake.mints).toEqual([
+      { repositories: ["invented-data"], permissions: { pull_requests: "write" } },
+    ]);
+    expect(await copy.status()).toMatchObject({
+      pullRequests: "on",
+      pullRequestCredential: "github-app",
+      pullRequestProblem: null,
+    });
+    const status = JSON.stringify(await copy.status());
+    for (const secret of fake.issued) {
+      expect(status).not.toContain(secret);
+      expect(copy.logs.join("\n")).not.toContain(secret);
+    }
+  });
+
+  test("a mint GitHub refuses: the suggestion is taken, the problem shown, nothing secret logged", async () => {
+    const upstream = await newUpstream();
+    const fake = appFake(upstream);
+    fake.fail.mint = { status: 401, body: { message: "A JSON web token could not be decoded" } };
+    const app = new GithubAppTokens({
+      appId: fake.appId,
+      privateKey: keys.privateKey,
+      repo: REPO,
+      apiUrl: fake.url,
+    });
+    const copy = await startCopy(upstream, fake, { token: app.token, credential: "github-app" });
+    const id = await suggest(copy);
+    await copy.sync.settled();
+    expect(refIn(upstream, `${PREFIX}${id}`)).not.toBeNull();
+    expect(await copy.status()).toMatchObject({
+      pullRequestsPending: 1,
+      pullRequestProblem: "the app could not get an installation token",
+    });
+    const logged = copy.logs.join("\n");
+    expect(logged).toContain("401");
+    expect(logged).not.toContain(pem.split("\n")[1] ?? "-");
+    expect(logged).not.toMatch(/eyJ[A-Za-z0-9_-]{8,}\./u);
+    delete fake.fail.mint;
+    await copy.sync.sync();
+    expect(fake.pullsFor(`${BRANCH}${id}`).length).toBe(1);
+  });
+
+  test("the token file's path is unchanged: /syncz says token-file", async () => {
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const copy = await startCopy(upstream, fake);
+    await suggest(copy);
+    await copy.sync.settled();
+    expect(await copy.status()).toMatchObject({ pullRequestCredential: "token-file" });
+    expect(fake.mints).toEqual([]);
   });
 });
 

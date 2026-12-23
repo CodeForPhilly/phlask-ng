@@ -41,7 +41,11 @@ export type PullRequestProblem =
   | "GitHub could not be reached"
   | "GitHub refused the pull request"
   | "the token file cannot be read"
+  | "the app could not get an installation token"
   | "the pull request call failed";
+
+/** Which credential the calls use (specs/behaviors/pull-requests.md § The token, or the app): its kind, never its value. */
+export type PullRequestCredential = "token-file" | "github-app";
 
 /** The data API's own field for a submission's pull request (gitsheets-api, wire.d.ts, `PullRequestLink`). */
 export interface PullRequestLink {
@@ -55,6 +59,7 @@ export interface PullRequestStatus {
   pullRequestsPending: number;
   pullRequestProblem: PullRequestProblem | null;
   lastPullRequestAt: string | null;
+  pullRequestCredential: PullRequestCredential | null;
 }
 
 export const PULL_REQUESTS_OFF: PullRequestStatus = {
@@ -62,6 +67,7 @@ export const PULL_REQUESTS_OFF: PullRequestStatus = {
   pullRequestsPending: 0,
   pullRequestProblem: null,
   lastPullRequestAt: null,
+  pullRequestCredential: null,
 };
 
 /** An open suggestion, as the sync sees it after a pass's pushes. */
@@ -80,8 +86,10 @@ export interface PullRequestsOptions {
   branch: string;
   /** GitHub's REST API base, such as https://api.github.com. */
   apiUrl: string;
-  /** Reads the token; called before each pass that calls GitHub. */
+  /** Reads the token (or mints one, for the app); called before each pass that calls GitHub. */
   token: () => Promise<string>;
+  /** What `token` is, for /syncz and the problem it reports. Default `token-file`. */
+  credential?: PullRequestCredential;
   /** `https://<host>`, for the review link in the body; `null`: no link. */
   reviewBaseUrl?: string | null;
   /** Milliseconds since the epoch. For tests. */
@@ -241,6 +249,7 @@ export class PullRequests {
   readonly branch: string;
   readonly #api: URL;
   readonly #token: () => Promise<string>;
+  readonly #credential: PullRequestCredential;
   readonly #reviewBaseUrl: string | null;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
@@ -262,6 +271,7 @@ export class PullRequests {
     this.branch = options.branch;
     this.#api = new URL(options.apiUrl.endsWith("/") ? options.apiUrl : `${options.apiUrl}/`);
     this.#token = options.token;
+    this.#credential = options.credential ?? "token-file";
     this.#reviewBaseUrl = options.reviewBaseUrl ?? null;
     this.#now = options.now ?? (() => Date.now());
     this.#log = options.log ?? (() => {});
@@ -280,6 +290,7 @@ export class PullRequests {
       pullRequestsPending: this.#pending,
       pullRequestProblem: this.#problem,
       lastPullRequestAt: this.#lastOkAt,
+      pullRequestCredential: this.#credential,
     };
   }
 
@@ -332,7 +343,11 @@ export class PullRequests {
       try {
         token = await this.#token();
       } catch (error) {
-        problems.push("the token file cannot be read");
+        problems.push(
+          this.#credential === "github-app"
+            ? "the app could not get an installation token"
+            : "the token file cannot be read",
+        );
         this.#log(`pull requests: ${redactToken(String(error), this.#lastToken)}`);
         return { reject };
       }

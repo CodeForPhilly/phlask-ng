@@ -65,7 +65,8 @@ Two hooks in [`server/authorize.ts`](../../server/authorize.ts) decide for every
 
 | Action | Who |
 | --- | --- |
-| `read` (the map's data, and the list and details of open submissions) | Anyone, as `{ kind: "anonymous" }` |
+| `read` of the map's data | Anyone, as `{ kind: "anonymous" }` |
+| `read` of the list and details of open submissions (the waiting list) | Anyone, as `{ kind: "anonymous" }`, with sign-in off (the default, and always on the dev server and `vite preview`). With sign-in on (the app server, `PHLASK_AUTH_PROVIDERS`), a request from this computer, or a signed-in person whose role on the data repository meets `PHLASK_AUTH_REVIEW_ROLE` ([sign-in.md § Who may see the waiting list](sign-in.md#who-may-see-the-waiting-list)) |
 | `submit` | Anyone, as `{ kind: "anonymous" }`, when the spam checks below pass |
 | `accept`, `reject`, `write` (direct writes) | Only a request from this computer: its connection comes from a loopback address (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`), its `Host` is a loopback name (`localhost`, `127.0.0.1`, `[::1]`, any port), and its `Origin`, when it has one, is the same host and port. The actor is `{ kind: "person", slug: "local-maintainer" }` |
 
@@ -73,7 +74,7 @@ Two hooks in [`server/authorize.ts`](../../server/authorize.ts) decide for every
 
 `beforeWrite` sees what a write would change, once its body is read: a submission whose changes touch any sheet but `resources` is refused with `403`. The data's policy already keeps other sheets from taking suggestions; this keeps the app's rule from depending on it.
 
-There are no accounts. A maintainer reviews by running the app on their own computer. With sync on ([sync.md](sync.md)), a maintainer who is not on the server's machine accepts by merging the suggestion's branch in the data repository, and rejects by deleting it ([sync.md § Accepting in the data repository](sync.md#accepting-in-the-data-repository)); the server's own rule is the same either way. The `Host` and `Origin` checks stop a web page the maintainer visits from accepting through their browser (DNS rebinding, cross-site posts). Behind a proxy on the same machine every connection is loopback, so the `Host` check is what refuses those; such a deployment needs its own rule before it is used.
+Accepting and rejecting need no account and allow none: a maintainer reviews by running the app on their own computer. With sync on ([sync.md](sync.md)), a maintainer who is not on the server's machine accepts by merging the suggestion's branch in the data repository, and rejects by deleting it ([sync.md § Accepting in the data repository](sync.md#accepting-in-the-data-repository)); the server's own rule is the same either way. The `Host` and `Origin` checks stop a web page the maintainer visits from accepting through their browser (DNS rebinding, cross-site posts). Behind a proxy on the same machine every connection is loopback, so the `Host` check is what refuses those; such a deployment needs its own rule before it is used.
 
 The app never sends a direct write (`POST /v0/records`).
 
@@ -134,4 +135,4 @@ The app calls the API at `/api` on its own origin. `VITE_API_ORIGIN`, set when b
 
 - **The data repository is the authority.** The app checks what the contract says so people see mistakes early, but never refuses what the API would take on the app's own rules, and always shows what the API refused.
 - **Honest over clever.** Every protection is described as exactly as strong as it is. A check that a script can skip is called weak, and what is not protected is written down.
-- **No accounts in this version.** Anything that needs to know who someone is waits for a sign-in design; until then the only trusted person is the one at the keyboard of the machine that runs the server.
+- **No accounts for suggesting.** A visitor suggests with no sign-in, and a signed-in person's suggestion is as anonymous as anyone's. Sign-in ([sign-in.md](sign-in.md)), when it is on, decides who sees the waiting list; until the next release, the only person trusted to accept or reject on the server is the one at the keyboard of the machine that runs it.

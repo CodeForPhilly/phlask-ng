@@ -54,7 +54,17 @@ export interface DataSettings {
    * upstream; `tokenFile` an absolute path, never the token itself. See
    * specs/behaviors/pull-requests.md.
    */
-  pullRequests: { repo: string; tokenFile: string; apiUrl: string } | null;
+  pullRequests: {
+    repo: string;
+    /** `PHLASK_DATA_GITHUB_TOKEN_FILE`, or `null` when the app opens them. */
+    tokenFile: string | null;
+    apiUrl: string;
+    /**
+     * The GitHub App (`PHLASK_GITHUB_APP_ID`, `PHLASK_GITHUB_APP_PRIVATE_KEY_FILE`),
+     * or `null` when the token file is used. Exactly one of the two is set.
+     */
+    app: { appId: string; privateKeyFile: string } | null;
+  } | null;
 }
 
 export class SettingsError extends Error {
@@ -151,7 +161,13 @@ export function readDataSettings(
     sampleDir: path.join(dataDir, SAMPLE_REPO),
     ssh,
     sync,
-    pullRequests: readPullRequestSettings(env, projectRoot, upstream, sync !== null),
+    pullRequests: readPullRequestSettings(
+      env,
+      projectRoot,
+      upstream,
+      sync !== null,
+      signInProviders(env).includes("github"),
+    ),
   };
 }
 
@@ -182,30 +198,46 @@ export function githubRepository(upstream: string | null): string | null {
   return `${owner}/${name}`;
 }
 
-/** The API base: https, or http to a loopback host (a test double); no credentials, query or fragment. */
-function readGithubApi(raw: string): string {
+const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Whether a URL's host is a loopback name. */
+export function isLoopbackUrl(url: URL): boolean {
+  return LOOPBACK_NAMES.has(url.hostname);
+}
+
+/**
+ * A base URL: https, or http to a loopback host (a test double or a
+ * contributor's machine); no credentials, query or fragment (and, with
+ * `noPath`, no path). Refused with a message naming `name` and `example`.
+ */
+function readBaseUrl(name: string, raw: string, example: string, noPath = false): string {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     url = new URL("invalid:");
   }
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   const ok =
-    (url.protocol === "https:" || (url.protocol === "http:" && loopback)) &&
+    (url.protocol === "https:" || (url.protocol === "http:" && isLoopbackUrl(url))) &&
     url.username === "" &&
     url.password === "" &&
     url.search === "" &&
     url.hash === "" &&
     !raw.includes("?") &&
-    !raw.includes("#");
+    !raw.includes("#") &&
+    (!noPath || url.pathname === "/");
   if (!ok) {
     throw new SettingsError(
-      "PHLASK_DATA_GITHUB_API must be an https:// URL with no user name, password, query or " +
-        `fragment, such as ${DEFAULT_GITHUB_API} (http:// only to a loopback host, for tests).`,
+      `${name} must be an https:// URL with no user name, password, ${noPath ? "path, " : ""}query or ` +
+        `fragment, such as ${example} (http:// only to a loopback host, for tests).`,
     );
   }
   return url.href.replace(/\/+$/u, "");
+}
+
+/** The API base: https, or http to a loopback host (a test double); no credentials, query or fragment. */
+export function readGithubApi(raw: string): string {
+  return readBaseUrl("PHLASK_DATA_GITHUB_API", raw, DEFAULT_GITHUB_API);
 }
 
 /** The pull request settings, each refused when it would go unused or cannot work. */
@@ -214,10 +246,26 @@ function readPullRequestSettings(
   projectRoot: string,
   upstream: string | null,
   syncOn: boolean,
+  githubSignIn: boolean,
 ): DataSettings["pullRequests"] {
   const raw = (env.PHLASK_DATA_PULL_REQUESTS?.trim() ?? "").toLowerCase();
   const rawToken = env.PHLASK_DATA_GITHUB_TOKEN_FILE?.trim() ?? "";
   const rawApi = env.PHLASK_DATA_GITHUB_API?.trim() ?? "";
+  const rawAppId = env.PHLASK_GITHUB_APP_ID?.trim() ?? "";
+  const rawAppKey = env.PHLASK_GITHUB_APP_PRIVATE_KEY_FILE?.trim() ?? "";
+  if ((rawAppId === "") !== (rawAppKey === "")) {
+    throw new SettingsError(
+      `${rawAppId === "" ? "PHLASK_GITHUB_APP_PRIVATE_KEY_FILE" : "PHLASK_GITHUB_APP_ID"} is set ` +
+        `without ${rawAppId === "" ? "PHLASK_GITHUB_APP_ID" : "PHLASK_GITHUB_APP_PRIVATE_KEY_FILE"}. ` +
+        "The GitHub App needs both its id and the path of its private key file, or neither.",
+    );
+  }
+  if (rawAppId !== "" && !/^\d+$/u.test(rawAppId)) {
+    throw new SettingsError(
+      `PHLASK_GITHUB_APP_ID is set to "${rawAppId}". Set it to the GitHub App's numeric id, ` +
+        "shown as App ID on the app's settings page.",
+    );
+  }
   if (raw !== "" && raw !== "off" && raw !== "on") {
     throw new SettingsError(
       `PHLASK_DATA_PULL_REQUESTS is set to "${env.PHLASK_DATA_PULL_REQUESTS?.trim()}". Set it to ` +
@@ -225,9 +273,19 @@ function readPullRequestSettings(
     );
   }
   if (raw !== "on") {
+    if (rawApi !== "" && !githubSignIn) {
+      throw new SettingsError(
+        "PHLASK_DATA_GITHUB_API is set but neither PHLASK_DATA_PULL_REQUESTS nor GitHub sign-in " +
+          "(PHLASK_AUTH_PROVIDERS=github) is on, so it would not be used. Turn one on, or unset it.",
+      );
+    }
+    if (rawApi !== "") {
+      readGithubApi(rawApi);
+    }
     for (const [name, value] of [
       ["PHLASK_DATA_GITHUB_TOKEN_FILE", rawToken],
-      ["PHLASK_DATA_GITHUB_API", rawApi],
+      ["PHLASK_GITHUB_APP_ID", rawAppId],
+      ["PHLASK_GITHUB_APP_PRIVATE_KEY_FILE", rawAppKey],
     ] as const) {
       if (value !== "") {
         throw new SettingsError(
@@ -245,11 +303,20 @@ function readPullRequestSettings(
         "pull requests off.",
     );
   }
-  if (rawToken === "") {
+  if (rawToken !== "" && rawAppId !== "") {
+    throw new SettingsError(
+      "PHLASK_DATA_PULL_REQUESTS is on with both PHLASK_DATA_GITHUB_TOKEN_FILE and the GitHub App " +
+        "(PHLASK_GITHUB_APP_ID), and the server uses one credential only. Once the app is " +
+        "installed on the data repository, unset PHLASK_DATA_GITHUB_TOKEN_FILE; until then, " +
+        "unset the app's two settings.",
+    );
+  }
+  if (rawToken === "" && rawAppId === "") {
     throw new SettingsError(
       "PHLASK_DATA_PULL_REQUESTS is on, but PHLASK_DATA_GITHUB_TOKEN_FILE is not set. A deploy " +
         "key cannot open pull requests: set it to the path of a file holding a GitHub token with " +
-        '"Pull requests: Read and write" on the data repository, or turn pull requests off.',
+        '"Pull requests: Read and write" on the data repository, or set the GitHub App ' +
+        "(PHLASK_GITHUB_APP_ID and PHLASK_GITHUB_APP_PRIVATE_KEY_FILE), or turn pull requests off.",
     );
   }
   const repo = githubRepository(upstream);
@@ -263,8 +330,12 @@ function readPullRequestSettings(
   }
   return {
     repo,
-    tokenFile: path.resolve(projectRoot, rawToken),
+    tokenFile: rawToken === "" ? null : path.resolve(projectRoot, rawToken),
     apiUrl: rawApi === "" ? DEFAULT_GITHUB_API : readGithubApi(rawApi),
+    app:
+      rawAppId === ""
+        ? null
+        : { appId: rawAppId, privateKeyFile: path.resolve(projectRoot, rawAppKey) },
   };
 }
 
@@ -344,4 +415,210 @@ export function describeUpstream(settings: DataSettings): string {
   }
   const base = settings.upstream.replace(/\/+$/u, "").split(/[/:]/u).pop() ?? settings.upstream;
   return base.replace(/\.git$/u, "");
+}
+
+// ---------------------------------------------------------------------------
+// The server's own settings: its public address and sign-in. The app server
+// only (scripts/serve.ts); see specs/behaviors/sign-in.md § Settings.
+
+/** GitHub's web address, the default `PHLASK_AUTH_GITHUB_WEB`. */
+export const DEFAULT_GITHUB_WEB = "https://github.com";
+
+/** The sign-in providers there are. Each has its own `PHLASK_AUTH_<PROVIDER>_*` settings. */
+export const SIGN_IN_PROVIDERS = ["github"] as const;
+export type SignInProviderId = (typeof SIGN_IN_PROVIDERS)[number];
+
+/** A role on the data repository, least first. `none` is below them all. */
+export const REPOSITORY_ROLES = ["read", "triage", "write", "maintain", "admin"] as const;
+export type RepositoryRole = (typeof REPOSITORY_ROLES)[number];
+
+export interface SignInSettings {
+  providers: SignInProviderId[];
+  /** Absolute path of the session secret's file. */
+  sessionSecretFile: string;
+  /** The least role that sees the waiting list. */
+  reviewRole: RepositoryRole;
+  /** Origins allowed to read /auth/me from a browser, as `URL.origin`. */
+  meOrigins: string[];
+  /** `owner/name` on GitHub: the data repository, where roles are read. */
+  repo: string;
+  github: {
+    clientId: string;
+    /** Absolute path of the client secret's file. */
+    clientSecretFile: string;
+    webUrl: string;
+    apiUrl: string;
+  } | null;
+}
+
+export interface ServerSettings {
+  /** `PHLASK_PUBLIC_URL`, without a trailing slash, or `null`. */
+  publicUrl: string | null;
+  /** `null` when sign-in is off, the default. */
+  signIn: SignInSettings | null;
+}
+
+/** The names in `PHLASK_AUTH_PROVIDERS`, lowercased; refused when one is not a provider. */
+export function signInProviders(env: Record<string, string | undefined>): SignInProviderId[] {
+  const names = (env.PHLASK_AUTH_PROVIDERS ?? "")
+    .split(",")
+    .map((name) => name.trim().toLowerCase())
+    .filter((name) => name !== "");
+  for (const name of names) {
+    if (!(SIGN_IN_PROVIDERS as readonly string[]).includes(name)) {
+      throw new SettingsError(
+        `PHLASK_AUTH_PROVIDERS names "${name}", which is not a sign-in provider. ` +
+          `The only one is "github"; leave it unset to keep sign-in off.`,
+      );
+    }
+  }
+  return [...new Set(names)] as SignInProviderId[];
+}
+
+/**
+ * Reads `PHLASK_PUBLIC_URL` and the sign-in settings. `data` is what
+ * `readDataSettings` read from the same `env`. Pure: no file is read here.
+ */
+export function readServerSettings(
+  env: Record<string, string | undefined>,
+  projectRoot: string,
+  data: DataSettings,
+): ServerSettings {
+  const rawPublic = env.PHLASK_PUBLIC_URL?.trim() ?? "";
+  const publicUrl =
+    rawPublic === ""
+      ? null
+      : readBaseUrl("PHLASK_PUBLIC_URL", rawPublic, "https://phlask.example.org", true);
+  const providers = signInProviders(env);
+  const value = (name: string) => env[name]?.trim() ?? "";
+  const general = [
+    "PHLASK_AUTH_SESSION_SECRET_FILE",
+    "PHLASK_AUTH_REVIEW_ROLE",
+    "PHLASK_AUTH_ME_ORIGINS",
+  ];
+  const github = [
+    "PHLASK_AUTH_GITHUB_CLIENT_ID",
+    "PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE",
+    "PHLASK_AUTH_GITHUB_WEB",
+  ];
+  if (providers.length === 0) {
+    for (const name of [...general, ...github]) {
+      if (value(name) !== "") {
+        throw new SettingsError(
+          `${name} is set but sign-in is off (PHLASK_AUTH_PROVIDERS is not set), so it would not ` +
+            "be used. Set PHLASK_AUTH_PROVIDERS=github too, or unset it.",
+        );
+      }
+    }
+    return { publicUrl, signIn: null };
+  }
+  const required = (name: string, why: string) => {
+    if (value(name) === "") {
+      throw new SettingsError(
+        `Sign-in is on (PHLASK_AUTH_PROVIDERS), but ${name} is not set: ${why}`,
+      );
+    }
+    return value(name);
+  };
+  if (publicUrl === null) {
+    required(
+      "PHLASK_PUBLIC_URL",
+      "set it to the server's public address, such as https://phlask.example.org; GitHub sends " +
+        "people back to it after they sign in.",
+    );
+  }
+  const sessionSecretFile = path.resolve(
+    projectRoot,
+    required(
+      "PHLASK_AUTH_SESSION_SECRET_FILE",
+      "set it to the path of a file holding at least 32 random characters.",
+    ),
+  );
+  const rawRole = value("PHLASK_AUTH_REVIEW_ROLE").toLowerCase() || "read";
+  if (!(REPOSITORY_ROLES as readonly string[]).includes(rawRole)) {
+    throw new SettingsError(
+      `PHLASK_AUTH_REVIEW_ROLE is set to "${value("PHLASK_AUTH_REVIEW_ROLE")}". Set it to one of ` +
+        `${REPOSITORY_ROLES.join(", ")}: the least role on the data repository that sees the ` +
+        "waiting list (default read).",
+    );
+  }
+  const meOrigins = value("PHLASK_AUTH_ME_ORIGINS")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter((origin) => origin !== "")
+    .map(
+      (origin) =>
+        new URL(readBaseUrl("PHLASK_AUTH_ME_ORIGINS", origin, "https://www.example.org", true))
+          .origin,
+    );
+  const repo = githubRepository(data.upstream);
+  if (repo === null) {
+    throw new SettingsError(
+      "Sign-in is on (PHLASK_AUTH_PROVIDERS), but PHLASK_DATA_UPSTREAM is not a repository on " +
+        "github.com, so there is no repository to read a person's role on. Point the upstream " +
+        "at GitHub, or turn sign-in off.",
+    );
+  }
+  let githubSettings: SignInSettings["github"] = null;
+  if (providers.includes("github")) {
+    const clientId = required(
+      "PHLASK_AUTH_GITHUB_CLIENT_ID",
+      "set it to the GitHub App's client id, shown on the app's settings page.",
+    );
+    if (!/^[A-Za-z0-9._-]+$/u.test(clientId)) {
+      throw new SettingsError(
+        "PHLASK_AUTH_GITHUB_CLIENT_ID is not a client id: it holds characters a client id never has.",
+      );
+    }
+    const clientSecretFile = path.resolve(
+      projectRoot,
+      required(
+        "PHLASK_AUTH_GITHUB_CLIENT_SECRET_FILE",
+        "set it to the path of a file holding the GitHub App's client secret.",
+      ),
+    );
+    const rawWeb = value("PHLASK_AUTH_GITHUB_WEB");
+    const rawApi = value("PHLASK_DATA_GITHUB_API");
+    githubSettings = {
+      clientId,
+      clientSecretFile,
+      webUrl:
+        rawWeb === ""
+          ? DEFAULT_GITHUB_WEB
+          : readBaseUrl("PHLASK_AUTH_GITHUB_WEB", rawWeb, DEFAULT_GITHUB_WEB),
+      apiUrl: rawApi === "" ? DEFAULT_GITHUB_API : readGithubApi(rawApi),
+    };
+  }
+  return {
+    publicUrl,
+    signIn: {
+      providers,
+      sessionSecretFile,
+      reviewRole: rawRole as RepositoryRole,
+      meOrigins,
+      repo,
+      github: githubSettings,
+    },
+  };
+}
+
+/** Reads a secret's file: its contents, trimmed. Throws a `SettingsError` naming the setting and path, never the contents. */
+export async function readSecretFile(
+  name: string,
+  file: string,
+  read: (file: string) => Promise<string>,
+): Promise<string> {
+  let text: string;
+  try {
+    text = await read(file);
+  } catch {
+    throw new SettingsError(
+      `${name}: the file ${file} cannot be read. Mount the secret's file there.`,
+    );
+  }
+  const secret = text.trim();
+  if (secret === "") {
+    throw new SettingsError(`${name}: the file ${file} is empty. Put the secret in it.`);
+  }
+  return secret;
 }

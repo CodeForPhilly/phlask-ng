@@ -1,0 +1,19 @@
+{
+  "name": "phlask-ng review",
+  "url": "https://phlask.example.org",
+  "description": "Signs maintainers in to review suggestions on the phlask-ng map, and opens a pull request in the data repository for each suggestion.",
+  "public": false,
+  "hook_attributes": {
+    "url": "https://phlask.example.org/no-webhook",
+    "active": false
+  },
+  "redirect_url": "https://phlask.example.org/github-app-registered",
+  "callback_urls": ["https://phlask.example.org/auth/github/callback"],
+  "request_oauth_on_install": false,
+  "setup_on_update": false,
+  "default_permissions": {
+    "metadata": "read",
+    "pull_requests": "write"
+  },
+  "default_events": []
+}

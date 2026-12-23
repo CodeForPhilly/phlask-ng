@@ -228,6 +228,58 @@ describe("the image and the base agree with the server", () => {
     expect(volume).toContain("optional: true");
     expect(volume).toContain("- key: token");
   });
+
+  test("the base keeps sign-in and the app off; their Secrets are optional files", () => {
+    const configmap = read("deploy/kustomize/base/configmap.yaml");
+    const set = configmap
+      .split("\n")
+      .filter((line) => /^\s+PHLASK_(?:AUTH_|GITHUB_APP_|PUBLIC_URL)/u.test(line));
+    expect(set).toEqual([]);
+    expect(configmap).toContain('#   PHLASK_AUTH_PROVIDERS: "github"');
+    expect(configmap).toContain(
+      '#   PHLASK_GITHUB_APP_PRIVATE_KEY_FILE: "/etc/phlask-github-app/private-key.pem"',
+    );
+    const deployment = read("deploy/kustomize/base/deployment.yaml");
+    for (const [name, secret] of [
+      ["github-app", "phlask-github-app"],
+      ["auth-session", "phlask-auth-session"],
+    ]) {
+      const volume = deployment.slice(deployment.indexOf(`- name: ${name}\n          secret:`));
+      expect(volume).toContain(`secretName: ${secret}`);
+      expect(volume.slice(0, volume.indexOf("optional:") + 20)).toContain("optional: true");
+      expect(deployment).toContain(`mountPath: /etc/${secret}`);
+    }
+  });
+
+  test("the GitHub App manifest asks for this release's permissions only, webhook off", () => {
+    const manifest = JSON.parse(read("deploy/github-app-manifest.example.json")) as Record<
+      string,
+      unknown
+    >;
+    expect(manifest.default_permissions).toEqual({ metadata: "read", pull_requests: "write" });
+    expect(manifest.default_events).toEqual([]);
+    expect(manifest.hook_attributes).toMatchObject({ active: false });
+    expect(manifest.public).toBe(false);
+    expect(manifest.request_oauth_on_install).toBe(false);
+    expect(manifest.callback_urls).toEqual(["https://phlask.example.org/auth/github/callback"]);
+    // Only the fields GitHub's manifest page lists.
+    for (const key of Object.keys(manifest)) {
+      expect([
+        "name",
+        "url",
+        "hook_attributes",
+        "redirect_url",
+        "callback_urls",
+        "setup_url",
+        "description",
+        "public",
+        "default_events",
+        "default_permissions",
+        "request_oauth_on_install",
+        "setup_on_update",
+      ]).toContain(key);
+    }
+  });
 });
 
 describe("sync failures in plain words (specs/behaviors/sync.md § When pushing fails)", () => {

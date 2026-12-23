@@ -8,12 +8,18 @@ import {
   LOOKS_AUTOMATED,
   NOT_FROM_FORM,
   NOT_LOCAL,
+  NO_REVIEW_ACCESS,
   ONLY_PLACES,
+  ROLE_UNAVAILABLE,
+  SIGN_IN_NEEDED,
   TOO_QUICK,
   authorize,
   beforeWrite,
   decide,
+  decideWaitingList,
+  personSlug,
 } from "../server/authorize.ts";
+import { type Role } from "../server/sign-in.ts";
 import { buildSampleRepo } from "../server/sample-data.ts";
 import { projectRoot } from "./support/devServer.ts";
 
@@ -192,5 +198,54 @@ describe("through the data API", () => {
     });
     expect(reply.statusCode).toBe(403);
     expect(reply.json()).toMatchObject({ code: "not_authorized", detail: NOT_FROM_FORM });
+  });
+});
+
+const person = (role: Role, provider = "github") => ({
+  kind: "signed-in" as const,
+  identity: { provider, subject: "42", login: null, displayName: "Invented", avatarUrl: null },
+  role,
+});
+
+describe("the waiting list with sign-in on (decideWaitingList)", () => {
+  const remote = { remoteAddress: "203.0.113.9", host: "phlask.example.org" };
+
+  test("loopback is local-maintainer, with or without a session", () => {
+    expect(decideWaitingList(local, null, "read")).toEqual({
+      allow: true,
+      actor: LOCAL_MAINTAINER,
+    });
+    expect(decideWaitingList(local, { kind: "signed-out" }, "admin")).toMatchObject({
+      allow: true,
+    });
+  });
+
+  test("signed out is 401; below the role is 403; unavailable is 403; at or above is the person", () => {
+    expect(decideWaitingList(remote, { kind: "signed-out" }, "read")).toEqual({
+      allow: false,
+      status: 401,
+      message: SIGN_IN_NEEDED,
+    });
+    expect(decideWaitingList(remote, person("none"), "read")).toEqual({
+      allow: false,
+      status: 403,
+      message: NO_REVIEW_ACCESS,
+    });
+    expect(decideWaitingList(remote, person("triage"), "write")).toMatchObject({ status: 403 });
+    expect(
+      decideWaitingList(remote, { ...person("admin"), kind: "unavailable" }, "read"),
+    ).toMatchObject({ status: 403, message: ROLE_UNAVAILABLE });
+    expect(decideWaitingList(remote, person("maintain"), "write")).toEqual({
+      allow: true,
+      actor: { kind: "person", slug: "github-42" },
+    });
+  });
+
+  test("the rule reads the role, not the provider: a non-GitHub identity with read sees it", () => {
+    expect(decideWaitingList(remote, person("read", "entra"), "read")).toEqual({
+      allow: true,
+      actor: { kind: "person", slug: "entra-42" },
+    });
+    expect(personSlug("x y", "a/b")).toBe("x_y-a_b");
   });
 });
