@@ -30,6 +30,15 @@ const SuggestPanel =
         default: (await import("@/components/SuggestPanel.tsx")).SuggestPanel,
       }));
 
+// Who is signed in (specs/screens/account.md), on the app server's build only:
+// a static build has no /auth/me call at all, by the same constant.
+const AccountControl =
+  import.meta.env.VITE_DATA_MODE === "static"
+    ? null
+    : lazy(async () => ({
+        default: (await import("@/components/Account.tsx")).AccountControl,
+      }));
+
 /** Space the form covers, so the map's middle is the middle of what shows. */
 function formPadding(): { bottom?: number; right?: number } {
   return window.matchMedia("(min-width: 640px)").matches
@@ -309,6 +318,11 @@ export function MapPage() {
             >
               Review suggestions
             </Link>
+          )}
+          {AccountControl && (
+            <Suspense fallback={null}>
+              <AccountControl className="rounded-lg bg-background/90 px-2 shadow" />
+            </Suspense>
           )}
         </div>
       )}

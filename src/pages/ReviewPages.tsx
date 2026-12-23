@@ -5,8 +5,10 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type SubmissionDetail, type SubmissionsBody } from "gitsheets-api/client";
+import { AccountControl } from "@/components/Account.tsx";
 import { PinMap } from "@/components/PinMap.tsx";
 import { type Resource } from "@/lib/contracts.gen.ts";
+import { loginHref, useSignIn } from "@/lib/account.ts";
 import { fieldLabel } from "@/lib/labels.ts";
 import { fieldRows, pointOf } from "@/lib/review.ts";
 import { issueKey } from "@/lib/suggestion.ts";
@@ -18,7 +20,6 @@ import {
   loadSubmission,
   rejectSubmission,
   serverSyncs,
-  signInState,
 } from "@/lib/writes.ts";
 import { cn } from "@/lib/utils.ts";
 
@@ -55,59 +56,20 @@ export const SIGN_IN_SENTENCE =
 
 const PROVIDER_NAMES: Record<string, string> = { github: "GitHub" };
 
-/** What /auth/me says; `null` while loading and whenever sign-in is off. */
-function useSignIn(): SignInState | null {
-  const [state, setState] = useState<SignInState | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void signInState(controller.signal).then((value) => {
-      if (!controller.signal.aborted) {
-        setState(value);
-      }
-    });
-    return () => controller.abort();
-  }, []);
-  return state;
-}
-
-/** Who is signed in and a sign-out button; or the sign-in button, with the sentence when the list was refused. */
-function SignInBar({
-  me,
-  returnTo,
-  prompt,
-}: {
-  me: SignInState | null;
-  returnTo: string;
-  prompt: boolean;
-}) {
-  if (me === null) {
-    return null;
-  }
-  if (me.signedIn) {
-    return (
-      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm" data-sign-in="signed-in">
-        <span>
-          Signed in as <strong>{me.login ?? me.name}</strong>
-        </span>
-        <form method="post" action="/auth/logout">
-          <button
-            type="submit"
-            className="min-h-11 rounded-md border border-border px-4 hover:bg-muted"
-          >
-            Sign out
-          </button>
-        </form>
-      </div>
-    );
-  }
+/**
+ * With sign-in on and the list refused for want of it: the sentence and a
+ * Sign in button. Who is signed in, and signing out, are the header's
+ * (specs/screens/review.md § Signing in, specs/screens/account.md).
+ */
+function SignInPrompt({ me, returnTo }: { me: SignInState; returnTo: string }) {
   return (
     <div className="mt-3 space-y-3" data-sign-in="signed-out">
-      {prompt && <p>{SIGN_IN_SENTENCE}</p>}
+      <p>{SIGN_IN_SENTENCE}</p>
       <div className="flex flex-wrap gap-3">
         {me.providers.map((provider) => (
           <a
             key={provider.id}
-            href={`${provider.loginPath}?return=${encodeURIComponent(returnTo)}`}
+            href={loginHref(provider.loginPath, returnTo)}
             className="inline-flex min-h-11 items-center rounded-md bg-slate-800 px-4 font-semibold text-white hover:bg-slate-700"
           >
             Sign in with {PROVIDER_NAMES[provider.id] ?? provider.id}
@@ -175,7 +137,10 @@ function when(iso: string): string {
 function Shell({ title, back, children }: { title: string; back: ReactNode; children: ReactNode }) {
   return (
     <main className="mx-auto min-h-dvh max-w-3xl px-4 py-4 sm:py-8">
-      <nav className="mb-3 text-sm">{back}</nav>
+      <header className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <nav className="text-sm">{back}</nav>
+        <AccountControl className="ml-auto" />
+      </header>
       <h1 className="text-2xl font-semibold" tabIndex={-1}>
         {title}
       </h1>
@@ -205,9 +170,11 @@ const MAINTAINERS_NOTE =
 const MAINTAINERS_NOTE_SIGNED_IN =
   "Only a maintainer running the app on their own computer can accept or reject them, for now.";
 
-/** Whether the load was refused for want of a sign-in, with sign-in on. */
-function needsSignIn(state: Load<unknown>, me: SignInState | null): boolean {
-  return me !== null && !me.signedIn && state.status === "error" && state.httpStatus === 401;
+/** The prompt's sign-in state when the load was refused for want of a sign-in, with sign-in on; else `null`. */
+function needsSignIn(state: Load<unknown>, me: SignInState | null): SignInState | null {
+  return me !== null && !me.signedIn && state.status === "error" && state.httpStatus === 401
+    ? me
+    : null;
 }
 
 export function ReviewListPage() {
@@ -224,7 +191,7 @@ export function ReviewListPage() {
         </Link>
       }
     >
-      <SignInBar me={me} returnTo="/review" prompt={prompt} />
+      {prompt && <SignInPrompt me={prompt} returnTo="/review" />}
       {!prompt && (
         <p className="mt-1 text-sm text-muted-foreground" data-review-note>
           {me === null ? MAINTAINERS_NOTE : MAINTAINERS_NOTE_SIGNED_IN}
@@ -464,7 +431,7 @@ export function ReviewDetailPage() {
     const prompt = needsSignIn(state, me);
     return (
       <Shell title="Suggestion" back={back}>
-        <SignInBar me={me} returnTo={`/review/${id}`} prompt={prompt} />
+        {prompt && <SignInPrompt me={prompt} returnTo={`/review/${id}`} />}
         {state.status === "loading" ? (
           <p role="status" className="mt-4">
             Loading the suggestion…
@@ -502,7 +469,6 @@ export function ReviewDetailPage() {
           </>
         )}
       </p>
-      <SignInBar me={me} returnTo={`/review/${detail.id}`} prompt={false} />
       {detail.changes.map((change) => (
         <ChangeTable key={`${change.sheet}/${change.path}`} change={change} />
       ))}

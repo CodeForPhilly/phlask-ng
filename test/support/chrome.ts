@@ -159,8 +159,8 @@ export class Browser {
     this.#profile = profile;
   }
 
-  /** Starts headless Chrome with a throwaway profile under `scratchDir`. */
-  static async launch(scratchDir: string): Promise<Browser> {
+  /** Starts headless Chrome with a throwaway profile under `scratchDir`, and any more switches. */
+  static async launch(scratchDir: string, extraArgs: readonly string[] = []): Promise<Browser> {
     const profile = mkdtempSync(path.join(scratchDir, "chrome-"));
     // Headless Chrome draws WebGL in software (SwiftShader), but only when it
     // does not try an X display first: a DISPLAY it cannot reach turns WebGL off.
@@ -178,6 +178,7 @@ export class Browser {
         // Software WebGL 2, which MapLibre needs, on machines with no GPU (CI).
         "--use-angle=swiftshader",
         "--enable-unsafe-swiftshader",
+        ...extraArgs,
         "about:blank",
       ],
       { env, stdio: ["ignore", "ignore", "pipe"] },

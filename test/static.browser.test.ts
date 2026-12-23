@@ -151,7 +151,7 @@ test(
 // not against everything the server received: any program on the machine can connect to
 // a new local port. On one developer host a port-watching service sent `GET /` to each new
 // listener a few seconds after it opened, which failed this test about one run in four.
-test("the app asked only for files under the base path, and for nothing at an /api path", () => {
+test("the app asked only for files under the base path, and for nothing at an /api or /auth path", () => {
   const { page: p, url } = page();
   const origin = new URL(url).origin;
   const fromPage = p.requests
@@ -177,4 +177,6 @@ test("the app asked only for files under the base path, and for nothing at an /a
     .filter((request) => /\/api(?:\/|$)/u.test(request.pathname))
     .map((request) => request.href);
   expect(apiRequests).toEqual([]);
+  // Nor who is signed in: the static build has no account control (specs/screens/account.md).
+  expect(fromPage.filter((request) => request.pathname.includes("/auth/"))).toEqual([]);
 });

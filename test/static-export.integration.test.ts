@@ -106,6 +106,10 @@ describe("the static export of the sample data", () => {
       "/v0/records",
       "Send for review",
       "Message for the record",
+      // Who is signed in: no /auth/me call and no control (specs/screens/account.md).
+      "/auth/me",
+      "Sign out",
+      "Your account",
     ]) {
       expect(code).not.toContain(write);
     }
