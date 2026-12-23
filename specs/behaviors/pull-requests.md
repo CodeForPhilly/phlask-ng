@@ -134,10 +134,12 @@ A call that fails leaves the suggestion taken and pushed, and the visitor's answ
 | `403` or `429` with `Retry-After`, or with `X-RateLimit-Remaining: 0` and `X-RateLimit-Reset`, or saying "rate limit" | `rate limited until <time>` (ISO 8601, UTC) |
 | No answer (DNS, refused, timeout), or a `5xx` | `GitHub could not be reached` |
 | `422` when opening, with no open pull request to read back | `GitHub refused the pull request` |
+| The token file cannot be read, or is empty, at a pass (the server started with it) | `the token file cannot be read` |
 | Anything else (a redirect, an answer that is not JSON) | `the pull request call failed` |
 
 - **Rate limits.** The server makes no call before the time GitHub gave: `Retry-After` seconds from now, or `X-RateLimit-Reset`; a limit with no time waits 60 seconds.
 - After a failure that is not about one suggestion (anything but `422`), the rest of the pass makes no more calls.
+- A pass whose fetch failed makes no calls either: what the server knows of the upstream is stale.
 
 ### Status
 
