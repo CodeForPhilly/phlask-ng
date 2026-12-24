@@ -43,8 +43,14 @@ Made here (each in the spec):
 
 ## Validation
 
-- [ ] Route authorization equals the list's in every state
-- [ ] Cache: a second load makes no new read
-- [ ] Public endpoints byte-for-byte unchanged for an anonymous visitor
-- [ ] Browser: panel diff, filter, combined filter, new place, signed out, call counts
-- [ ] Lint, format, typecheck, tests, both builds
+- [x] Route authorization equals the list's in every state: sign-in off, signed out, without access, with access, the server's own computer, the role unavailable, an unserved host (`test/pending.integration.test.ts`)
+- [x] Headers: `Cache-Control: private, no-store`, `Vary: Cookie`, `nosniff` on every answer
+- [x] Cache: a second load makes no new read; a new suggestion one read, then none
+- [x] Public endpoints byte-for-byte the data API's own for an anonymous visitor (health, places, providers)
+- [x] Static build: no route path, no filter, no section (`test/static-export.integration.test.ts`)
+- [x] Browser (`test/pending.browser.test.ts`, React's production build): one list request on load, one detail per suggestion on the place opened, none for a place without; two suggestions oldest first, long text cut, links; conflict mark; filter alone and with a type filter, the empty state; the suggested new place's pin and panel; nothing signed out or without access; 390 wide
+- [x] Lint, format, typecheck, tests, both builds
+
+Not verified: a real GitHub, a real phone, sign-in off on a real deployment's map (covered at the route), and behavior past 5,000 suggestions (the cap is in code and spec, not exercised).
+
+Also seen, left as they are: the filters' per-type counts do not narrow when the filter is on (they count every place of the type); a suggested new place's pin can sit in a cluster with real places until zoomed in.
