@@ -111,7 +111,7 @@ describe("the static export of the sample data", () => {
       "Sign out",
       "Your account",
       // Suggestions waiting on the map: no request, no filter, no panel section (specs/screens/pending.md).
-      "submissions-with-changes",
+      "suggestions could not be read",
       "Pending suggestions",
       "Suggestions waiting",
     ]) {

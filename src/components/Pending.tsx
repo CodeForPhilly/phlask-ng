@@ -251,6 +251,7 @@ function PendingSectionFor({
 export function PendingFilter({
   on,
   count,
+  unreadable,
   capped,
   shown,
   onToggle,
@@ -258,6 +259,8 @@ export function PendingFilter({
   on: boolean;
   /** Suggestions that change places. */
   count: number;
+  /** Suggestions whose changes could not be read: counted, drawn nowhere. */
+  unreadable: number;
   capped: boolean;
   /** With the filter on: how many places (and suggested new places) the other filters let through. */
   shown: number;
@@ -281,6 +284,17 @@ export function PendingFilter({
         Places with a ring have suggestions waiting.
         {capped && ` Showing the first ${count.toLocaleString()}.`}
       </p>
+      {unreadable > 0 && (
+        <p className="px-2 text-xs text-muted-foreground" data-pending-unreadable>
+          {unreadable === 1
+            ? "1 suggestion could not be read"
+            : `${unreadable.toLocaleString()} suggestions could not be read`}
+          ; see{" "}
+          <Link to="/review" className="underline">
+            the review list
+          </Link>
+        </p>
+      )}
       {on && shown === 0 && (
         <p role="status" className="px-2 pt-1 text-sm font-medium" data-pending-empty>
           {count === 0 ? "No suggestions waiting" : "No suggestions waiting among the places shown"}

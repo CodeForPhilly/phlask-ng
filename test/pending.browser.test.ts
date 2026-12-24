@@ -6,8 +6,12 @@
 // suggestion's diff in a place's panel with its links and a conflict mark,
 // and a suggested new place as its own pin with its own panel. Signed out,
 // or signed in without access, none of it shows and nothing about
-// suggestions is sent. Call counts: one list on load, one detail per
-// suggestion on the place opened, none for a place without one. The browser
+// suggestions is sent. Call counts: one list (the data API's, with
+// `include=changes`) on load, one detail per suggestion on the place opened,
+// none for a place without one; the points of suggested new places read by
+// ref only with the filter on, each once. A suggestion whose changes cannot
+// be read (a record that does not parse, pushed onto its branch upstream) is
+// counted, drawn nowhere, and named in one line under the filter. The browser
 // reaches the server as phlask.test. Needs Chrome (CHROME_PATH, default
 // /usr/bin/google-chrome). Set SCREENSHOT_DIR to keep screenshots at 1280
 // and 390 wide.
@@ -30,6 +34,7 @@ import { Browser, type Page } from "./support/chrome.ts";
 import { projectRoot } from "./support/devServer.ts";
 import { FakeGithub } from "./support/fakeGithub.ts";
 import { measure } from "./support/phone.ts";
+import { pushUnparseable } from "./support/unparseable.ts";
 
 mkdirSync(path.join(projectRoot, ".data/test"), { recursive: true });
 const scratch = mkdtempSync(path.join(projectRoot, ".data/test/pending-browser-"));
@@ -44,6 +49,7 @@ const upstream = path.join(scratch, "upstream.git");
 const BRANCH_PREFIX = submissionPrefix("main").slice("refs/heads/".length);
 const LONG = `Invented. ${"A long description of the bottle filler, its gate and the path to it. ".repeat(4)}`;
 const NEW_ID = 2_100_000_601;
+const NEW_FOOD_ID = 2_100_000_602;
 
 const fake = new FakeGithub(REPO, (branch) => {
   const result = Bun.spawnSync([
@@ -75,7 +81,16 @@ fake.permissions.set("invented-reader", { permission: "read", role_name: "read" 
 let server: AppServer | undefined;
 let sync: DataSync | undefined;
 let browser: Browser | undefined;
-const ids = { nameEdit: "", longEdit: "", conflicted: "", accepted: "", food: "", added: "" };
+const ids = {
+  nameEdit: "",
+  longEdit: "",
+  conflicted: "",
+  accepted: "",
+  food: "",
+  added: "",
+  addedFood: "",
+  broken: "",
+};
 const sessions = { reader: "", outsider: "" };
 
 beforeAll(async () => {
@@ -192,7 +207,28 @@ beforeAll(async () => {
       longitude: -75.1905,
     },
   });
+  // A second suggested new place, a food site.
+  ids.addedFood = await suggest({
+    op: "upsert",
+    record: {
+      ...structuredClone(SAMPLE_RESOURCES[0]),
+      id: NEW_FOOD_ID,
+      resourceType: "FOOD",
+      name: "Invented new pantry",
+      water: undefined,
+      food: { foodType: ["PREPARED"], distributionType: ["EAT_ON_SITE"] },
+      latitude: 39.9601,
+      longitude: -75.1702,
+    },
+  });
+  // An edit of water/102 whose branch then gets a record that does not parse, pushed upstream.
+  ids.broken = await suggest({
+    op: "patch",
+    path: "water/102",
+    patch: { guidelines: "Invented: ring the bell.", lastModified: "2026-12-24T10:25:00" },
+  });
   await sync.settled();
+  pushUnparseable(upstream, `refs/heads/${BRANCH_PREFIX}${ids.broken}`);
   await sync.sync();
   sessions.reader = await sessionFor("invented-reader");
   sessions.outsider = await sessionFor("invented-outsider");
@@ -287,7 +323,7 @@ async function report<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Opens a map URL as `who`, waits until `ready`, and returns the paths of the requests this load made. */
+/** Opens a map URL as `who`, waits until `ready`, and returns the URLs of the requests this load made. */
 async function open(
   url: string,
   who: "reader" | "outsider" | "nobody",
@@ -310,12 +346,30 @@ async function open(
   await p.waitFor(`${map} !== null && (${ready})`, 30_000);
   // Any request still to come (the lazy panel, its details).
   await new Promise((resolve) => setTimeout(resolve, 1200));
-  return () => p.requests.slice(from).map((request) => new URL(request).pathname);
+  return () => p.requests.slice(from);
 }
 
-const ROUTE = "/api/phlask/v0/submissions-with-changes";
-const details = (paths: string[]) =>
-  paths.filter((name) => /^\/api\/v0\/submissions\/[0-9a-f]{20}$/u.test(name));
+const LIST = "/api/v0/submissions?include=changes";
+/** The map's one request: the data API's list with changes, any page. */
+const lists = (urls: string[]) =>
+  urls.filter((url) => {
+    const u = new URL(url);
+    return u.pathname === "/api/v0/submissions" && u.searchParams.get("include") === "changes";
+  });
+const details = (urls: string[]) =>
+  urls
+    .map((url) => new URL(url).pathname)
+    .filter((name) => /^\/api\/v0\/submissions\/[0-9a-f]{20}$/u.test(name));
+/** Reads of a suggested record by ref: path and ref. */
+const records = (urls: string[]) =>
+  urls
+    .map((url) => new URL(url))
+    .filter((u) => u.pathname.startsWith("/api/v0/sheets/resources/records/"))
+    .map(
+      (u) =>
+        `${u.pathname.slice("/api/v0/sheets/resources/records/".length)}@${u.searchParams.get("ref") ?? ""}`,
+    );
+const refOf = (id: string) => `refs/heads/${BRANCH_PREFIX}${id}`;
 
 async function shoot(name: string, width: number): Promise<void> {
   if (screenshots) {
@@ -336,17 +390,26 @@ test(
       const p = page();
       expect(
         await p.evaluate<string>(`document.querySelector("[data-pending-count]").textContent`),
-      ).toBe("5");
+      ).toBe("7");
       // Filter off: the two open places ringed (water/103 is closed, hidden without "Include
-      // closed"), no suggested pin.
+      // closed"; water/102's suggestion cannot be read, so it has no ring), no suggested pin.
       expect(await p.evaluate<string>(attr("data-ringed-count"))).toBe("2");
       expect(await p.evaluate<string>(attr("data-suggested-paths"))).toBe("");
       expect(await p.evaluate<string>(`${map}.getAttribute("aria-label")`)).toContain(
         "Places with a ring have suggestions waiting.",
       );
-      const paths = requests();
-      expect(paths.filter((name) => name === ROUTE).length).toBe(1);
-      expect(details(paths)).toEqual([]);
+      // The unreadable one: counted above, named in one quiet line, with the review list linked.
+      expect(
+        await p.evaluate<[string, string | null, string | null]>(`(() => {
+          const line = document.querySelector("[data-pending-unreadable]");
+          return [line.textContent, line.querySelector("a")?.getAttribute("href"), line.getAttribute("role")];
+        })()`),
+      ).toEqual(["1 suggestion could not be read; see the review list", "/review", null]);
+      const urls = requests();
+      expect(lists(urls).length).toBe(1);
+      expect(details(urls)).toEqual([]);
+      // Filter off: no point is read.
+      expect(records(urls)).toEqual([]);
     }),
   90_000,
 );
@@ -448,16 +511,34 @@ test(
         "reader",
         `document.querySelector("[data-pending-filter] input") !== null`,
       );
+      expect(records(requests())).toEqual([]);
       await p.evaluate(`document.querySelector("[data-pending-filter] input").click()`);
-      await p.waitFor(`${attr("data-feature-count")} === "3"`);
+      await p.waitFor(`${attr("data-feature-count")} === "4"`);
       await new Promise((resolve) => setTimeout(resolve, 800));
       expect(await p.evaluate<string>(`location.search`)).toBe("?pending=1");
-      // Two places and the suggested new bathroom; the list read again.
-      expect(await p.evaluate<string>(attr("data-suggested-paths"))).toBe(`bathroom/${NEW_ID}`);
+      // Two places and the two suggested new places; the list read again, and each suggested
+      // record read once, by ref at its submission's branch.
+      expect(
+        (await p.evaluate<string>(attr("data-suggested-paths"))).split(" ").toSorted(),
+      ).toEqual([`bathroom/${NEW_ID}`, `food/${NEW_FOOD_ID}`]);
       expect(
         await p.evaluate<string>(`document.querySelector("summary [role=status]").textContent`),
-      ).toBe("3 places shown");
-      expect(requests().filter((name) => name === ROUTE).length).toBe(2);
+      ).toBe("4 places shown");
+      expect(lists(requests()).length).toBe(2);
+      expect(records(requests()).toSorted()).toEqual(
+        [
+          `bathroom/${NEW_ID}@${refOf(ids.added)}`,
+          `food/${NEW_FOOD_ID}@${refOf(ids.addedFood)}`,
+        ].toSorted(),
+      );
+      // Off and on again: the list read again, no point read again.
+      await p.evaluate(`document.querySelector("[data-pending-filter] input").click()`);
+      await p.waitFor(`${attr("data-suggested-paths")} === ""`);
+      await p.evaluate(`document.querySelector("[data-pending-filter] input").click()`);
+      await p.waitFor(`${attr("data-feature-count")} === "4"`);
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(lists(requests()).length).toBe(3);
+      expect(records(requests()).length).toBe(2);
       await shoot("filter-on", 1280);
       if (screenshots) {
         // Close up, for a person to see the ring and the plus pin: wheel in on the cluster.
@@ -481,8 +562,17 @@ test(
         await shoot("filter-on-close-up", 1280);
       }
 
-      // With Water hidden: the food site and the bathroom.
-      await open("/?pending=1&hide=WATER", "reader", `${attr("data-feature-count")} === "2"`);
+      // With Water hidden: the food site and the two suggested places.
+      await open("/?pending=1&hide=WATER", "reader", `${attr("data-feature-count")} === "3"`);
+      expect(
+        (await p.evaluate<string>(attr("data-suggested-paths"))).split(" ").toSorted(),
+      ).toEqual([`bathroom/${NEW_ID}`, `food/${NEW_FOOD_ID}`]);
+      // Only bathrooms: the suggested bathroom alone.
+      await open(
+        "/?pending=1&hide=WATER,FOOD,FORAGE",
+        "reader",
+        `${attr("data-feature-count")} === "1"`,
+      );
       expect(await p.evaluate<string>(attr("data-suggested-paths"))).toBe(`bathroom/${NEW_ID}`);
       // Only foraging sites: none has a suggestion.
       await open(
@@ -558,12 +648,18 @@ for (const who of ["nobody", "outsider"] as const) {
         expect(Number(await p.evaluate<string>(attr("data-feature-count")))).toBeGreaterThan(4);
         expect(await p.evaluate<string>(`${map}.getAttribute("aria-label")`)).not.toContain("ring");
         expect(details(requests())).toEqual([]);
-        // The route refused it: 401 signed out, 403 without access.
+        expect(records(requests())).toEqual([]);
+        expect(
+          await p.evaluate<boolean>(`document.querySelector("[data-pending-unreadable]") === null`),
+        ).toBe(true);
+        // The list refused it: 401 signed out, 403 without access, private.
         const answer = await get(
-          ROUTE,
+          LIST,
           who === "outsider" ? `phlask-session=${sessions.outsider}` : "",
         );
         expect(answer.status).toBe(who === "outsider" ? 403 : 401);
+        expect(answer.headers["cache-control"]).toBe("private, no-store");
+        expect(answer.headers.vary).toBe("Cookie");
         if (who === "nobody") {
           await shoot("signed-out", 1280);
         }
@@ -571,6 +667,30 @@ for (const who of ["nobody", "outsider"] as const) {
     90_000,
   );
 }
+
+test(
+  "the unreadable suggestion is on the review list as before, and its place shows no section",
+  () =>
+    report(async () => {
+      const p = page();
+      await p.setViewport(1280, 800, false);
+      await p.send("Network.clearBrowserCookies");
+      await p.send("Network.setCookie", {
+        name: "phlask-session",
+        value: sessions.reader,
+        domain: HOST,
+        path: "/",
+      });
+      await p.goto(`${base()}/review`);
+      await p.waitFor(`document.querySelector("[data-review-list]") !== null`, 30_000);
+      expect(
+        await p.evaluate<boolean>(
+          `document.querySelector('[data-submission-id="${ids.broken}"]') !== null`,
+        ),
+      ).toBe(true);
+    }),
+  90_000,
+);
 
 test(
   "at 390 wide: the panel's diff and the filter fit, with 44 px targets and nothing scrolling sideways",

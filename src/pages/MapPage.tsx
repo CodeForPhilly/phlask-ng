@@ -7,7 +7,7 @@ import { type LngLat, type MapFeatures, ResourceMap } from "@/components/Resourc
 import { StaticNote } from "@/components/StaticNote.tsx";
 import { type ResourceType } from "@/lib/contracts.gen.ts";
 import { loadMapData } from "@/lib/data.ts";
-import { type PendingIndex, type PendingList } from "@/lib/pending.ts";
+import { type PendingIndex, type PendingList, type SuggestedPlace } from "@/lib/pending.ts";
 import { type MapData, type Place } from "@/lib/places.ts";
 import {
   PLACE,
@@ -64,9 +64,12 @@ const SuggestedPlacePanel =
         default: (await import("@/components/Pending.tsx")).SuggestedPlacePanel,
       }));
 
+type Points = ReadonlyMap<string, [number, number] | null>;
+
 interface PendingState {
   list: PendingList;
-  index: (places: readonly Place[]) => PendingIndex;
+  index: (places: readonly Place[], points?: Points) => PendingIndex;
+  points: (places: readonly SuggestedPlace[]) => Promise<Points>;
 }
 
 /**
@@ -88,7 +91,13 @@ function usePending(filterOn: boolean): PendingState | null {
       done = true;
       if (!controller.signal.aborted) {
         setState(
-          list === null ? null : { list, index: (places) => lib.indexPending(list, places) },
+          list === null
+            ? null
+            : {
+                list,
+                index: (places, points) => lib.indexPending(list, places, points),
+                points: (places) => lib.loadPoints(places),
+              },
         );
       }
     });
@@ -101,6 +110,34 @@ function usePending(filterOn: boolean): PendingState | null {
     };
   }, [filterOn]);
   return state;
+}
+
+/**
+ * The points of the suggested new places, read only while the filter is on
+ * (specs/behaviors/pending.md § Suggested new places). Each is read once for
+ * the page's life: turning the filter on again asks for none already read.
+ */
+function usePoints(
+  state: PendingState | null,
+  newPlaces: readonly SuggestedPlace[] | undefined,
+  filterOn: boolean,
+): Points {
+  const [points, setPoints] = useState<Points>(new Map());
+  useEffect(() => {
+    if (!filterOn || !state || !newPlaces || newPlaces.length === 0) {
+      return;
+    }
+    let live = true;
+    void state.points(newPlaces).then((found) => {
+      if (live && found.size > 0) {
+        setPoints((now) => new Map([...now, ...found]));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [filterOn, state, newPlaces]);
+  return points;
 }
 
 /** Space the form covers, so the map's middle is the middle of what shows. */
@@ -144,9 +181,14 @@ export function MapPage() {
   const selectedPath = searchParams.get(PLACE);
   const data = state.status === "ready" ? state.data : null;
   const pendingState = usePending(filters.pending === true);
-  const pending = useMemo(
+  const pendingPaths = useMemo(
     () => (data && pendingState ? pendingState.index(data.places) : null),
     [data, pendingState],
+  );
+  const points = usePoints(pendingState, pendingPaths?.newPlaces, filters.pending === true);
+  const pending = useMemo(
+    () => (data && pendingState ? pendingState.index(data.places, points) : null),
+    [data, pendingState, points],
   );
   // The filter counts only for those who see suggestions.
   const pendingOn = pending !== null && filters.pending === true;
@@ -165,7 +207,12 @@ export function MapPage() {
   );
   const suggestedShown = useMemo(
     () =>
-      pendingOn ? pending.newPlaces.filter((place) => filters.types.has(place.resourceType)) : [],
+      pendingOn
+        ? pending.newPlaces.filter(
+            (place): place is SuggestedPlace & { coordinates: [number, number] } =>
+              place.coordinates !== null && filters.types.has(place.resourceType),
+          )
+        : [],
     [pending, pendingOn, filters],
   );
   const features = useMemo<MapFeatures>(
@@ -330,6 +377,7 @@ export function MapPage() {
                 <PendingFilter
                   on={pendingOn}
                   count={pending.count}
+                  unreadable={pending.unreadable}
                   capped={pending.capped}
                   shown={shown.length + suggestedShown.length}
                   onToggle={togglePending}
