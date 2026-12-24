@@ -1,7 +1,7 @@
 {
   "name": "phlask-ng",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.5.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,8 +23,8 @@
   },
   "dependencies": {
     "fastify": "^5",
-    "gitsheets": "2.20.1",
-    "gitsheets-api": "2.20.1"
+    "gitsheets": "2.21.0",
+    "gitsheets-api": "2.21.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

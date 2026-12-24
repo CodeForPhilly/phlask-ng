@@ -6,10 +6,11 @@ The map (`/`), on the app server's build, for whoever may read the waiting list 
 
 ## Data Requirements
 
-- `GET /api/phlask/v0/submissions-with-changes`, through `loadPending` ([behaviors/pending.md § The client](../behaviors/pending.md#the-client)): on load and when the filter is turned on.
+- `GET /api/v0/submissions?include=changes`, through `loadPending` ([behaviors/pending.md § The client](../behaviors/pending.md#the-client)): on load and when the filter is turned on.
 - `GET /api/v0/submissions/{id}` for each suggestion on the place whose panel opens, when it opens: `changes[].before` and `after` for the diff, `check.conflicts` for the conflict mark, `pullRequest` for its link.
+- `GET /api/v0/sheets/resources/records/{path}?ref=<the submission's ref>` for each suggested new place, while the filter is on, once for each head commit, at most 4 at a time ([behaviors/pending.md § Suggested new places](../behaviors/pending.md#suggested-new-places)): its `longitude` and `latitude` for the pin.
 
-A suggestion is **on a place** when one of its changes is on the `resources` sheet at that place's path. A change that adds a record at a path no place has is a **suggested new place**.
+A suggestion is **on a place** when one of its changes is on the `resources` sheet at that place's path. A change that adds a record at a path no place has is a **suggested new place**. A suggestion whose changes could not be read (`changes: null`) is **unreadable**: it is on no place and is no suggested new place.
 
 ## Display Rules
 
@@ -21,15 +22,16 @@ A place with at least one suggestion on it has a dark ring drawn around its pin,
 
 In the map's filters (the box at the top left), under "Include closed or not working", for those who see suggestions only:
 
-- A checkbox, **Pending suggestions**, with the number of suggestions waiting that change places (each suggestion once, wherever it is), and a line under it: "Places with a ring have suggestions waiting."
-- **On:** only places with at least one suggestion on them show, *and* only those the other filters let through (types shown, closed places only with "Include closed"): the filters combine as AND. Suggested new places show too, each as its own pin (below), by the same type filter. The box's summary counts what shows ("3 places shown", suggested new places included).
+- A checkbox, **Pending suggestions**, with the number of suggestions waiting that change places (each suggestion once, wherever it is; an unreadable suggestion counts too), and a line under it: "Places with a ring have suggestions waiting."
+- **Unreadable suggestions:** when there are any, one quiet line under that one, filter on or off: "1 suggestion could not be read; see the review list" ("2 suggestions could not be read; …" for more), where "the review list" is a link to `/review`. It is plain text, not an alert. Nothing else about them shows on the map: no ring, no pin.
+- **On:** only places with at least one suggestion on them show, *and* only those the other filters let through (types shown, closed places only with "Include closed"): the filters combine as AND. Suggested new places show too, each as its own pin (below), by the same type filter, once its point has been read; one whose point cannot be read does not show. The box's summary counts what shows ("3 places shown", suggested new places included).
 - **On, with nothing to show:** "No suggestions waiting" under the checkbox when there are none at all; when there are some but the other filters hide them all, "No suggestions waiting among the places shown".
 - Past 5,000 suggestions, the count reads "5,000+" and the line says "Showing the first 5,000."
 - Turning it on reads the list again.
 
 ### A suggested new place (filter on)
 
-A pin of its own kind at the suggested point: a white disc with a thick edge in the type's colour and a "+" in it, where a real place is a solid disc with the type's letter, so it is told apart by shape and mark, not colour. Tapping it opens a panel:
+A pin of its own kind at the suggested point, read from the suggested record while the filter is on: a white disc with a thick edge in the type's colour and a "+" in it, where a real place is a solid disc with the type's letter, so it is told apart by shape and mark, not colour. Tapping it opens a panel (`?place=<its path>` opens the same panel, with the filter on or off; it needs no point):
 
 - Heading: the suggested name, or "Suggested <type>" with none; under it "Suggested new <type> · not on the map yet".
 - One block for the suggestion, as below, every field shown as new (no "before").
@@ -54,7 +56,8 @@ At 390 pixels wide ([phone.md](phone.md)): the diff is a list, not a table (labe
 
 ## Actions
 
-- **The checkbox**: toggles `?pending=1`, and reads the list again when turned on.
+- **The checkbox**: toggles `?pending=1`, and reads the list again when turned on, then the points of suggested new places not read yet.
+- **See the review list** (under the filter, when some suggestions are unreadable): a link to `/review`.
 - **A suggested new place's pin**: opens its panel (`?place=<path>`).
 - **See the whole suggestion**, **Pull request #n**: links.
 

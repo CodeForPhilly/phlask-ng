@@ -6,8 +6,8 @@
       "name": "phlask-ng",
       "dependencies": {
         "fastify": "^5",
-        "gitsheets": "2.20.1",
-        "gitsheets-api": "2.20.1",
+        "gitsheets": "2.21.0",
+        "gitsheets-api": "2.21.0",
       },
       "devDependencies": {
         "@tailwindcss/vite": "^4.3.5",
@@ -359,9 +359,9 @@
 
     "get-east-asian-width": ["get-east-asian-width@1.7.0", "", {}, "sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q=="],
 
-    "gitsheets": ["gitsheets@2.20.1", "", { "dependencies": { "@gitsheets/core-napi": "^0.16.0", "csv-parse": "^7.0.2", "csv-stringify": "^6.7.0", "rfc6902": "^5.2.0", "yargs": "^18.0.0" }, "bin": { "git-sheet": "bin/gitsheets", "gitsheets": "bin/gitsheets" } }, "sha512-BcLQED5E8L7Ux5O3e6kxylMq1fISdosHd1uyeLMQoRILeaOy38l7O5hJRkg0L7QC4FGmlJiqT0G271YAw9v8+g=="],
+    "gitsheets": ["gitsheets@2.21.0", "", { "dependencies": { "@gitsheets/core-napi": "^0.16.0", "csv-parse": "^7.0.2", "csv-stringify": "^6.7.0", "rfc6902": "^5.2.0", "yargs": "^18.0.0" }, "bin": { "git-sheet": "bin/gitsheets", "gitsheets": "bin/gitsheets" } }, "sha512-qVOE4Hb17+Crc3jVO60RV4b0OjRHyBSZj9ZJo0jAGfOi14Pny8bastQtippft0vz7cg/yx5kMkTg6IhGczrLLA=="],
 
-    "gitsheets-api": ["gitsheets-api@2.20.1", "", { "dependencies": { "@fastify/multipart": "^10.1.10", "@fastify/swagger": "^9.10.0", "gitsheets": "^2.20.1" }, "peerDependencies": { "fastify": "^5", "vite": ">=6" }, "optionalPeers": ["vite"], "bin": { "gitsheets-api": "dist/bin/gitsheets-api.js" } }, "sha512-OqOQlzNhYcGhPjTaP4oPEJLNHlE/cSGRR9CWcf17rFG8+3uTpVW81AQMO1OOE4pisNv3wSZOXnBBX39RwWdPdw=="],
+    "gitsheets-api": ["gitsheets-api@2.21.0", "", { "dependencies": { "@fastify/multipart": "^10.1.10", "@fastify/swagger": "^9.10.0", "gitsheets": "^2.21.0" }, "peerDependencies": { "fastify": "^5", "vite": ">=6" }, "optionalPeers": ["vite"], "bin": { "gitsheets-api": "dist/bin/gitsheets-api.js" } }, "sha512-ODfF3vzV4VzwwIwCYI1u3CS4pXrpgDZYrzOFwLXmey3Y8ZCwfZDQSFLfgCsodWthpmKS96ESEKetDUdywCGIKg=="],
 
     "gl-matrix": ["gl-matrix@3.4.4", "", {}, "sha512-latSnyDNt/8zYUB6VIJ6PCh2jBjJX6gnDsoCZ7LyW7GkqrD51EWwa9qCoGixj8YqBtETQK/xY7OmpTF8xz1DdQ=="],
 
