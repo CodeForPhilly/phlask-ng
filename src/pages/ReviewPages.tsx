@@ -182,7 +182,7 @@ export function ReviewListPage() {
     <Shell
       title="Suggestions to review"
       back={
-        <Link className="underline" to="/">
+        <Link className="inline-flex min-h-11 items-center underline" to="/">
           Back to the map
         </Link>
       }
@@ -291,8 +291,10 @@ function ChangeTable({ change }: { change: Detail["changes"][number] }) {
                 <th scope="row" className="py-2 pr-3 font-normal">
                   {row.label}
                 </th>
-                {!isNew && <td className="py-2 pr-3 break-words">{row.before ?? <em>none</em>}</td>}
-                <td className="py-2 break-words">{row.after ?? <em>none</em>}</td>
+                {!isNew && (
+                  <td className="py-2 pr-3 wrap-anywhere">{row.before ?? <em>none</em>}</td>
+                )}
+                <td className="py-2 wrap-anywhere">{row.after ?? <em>none</em>}</td>
               </tr>
             ))}
           </tbody>
@@ -416,7 +418,7 @@ export function ReviewDetailPage() {
   }
 
   const back = (
-    <Link className="underline" to="/review">
+    <Link className="inline-flex min-h-11 items-center underline" to="/review">
       All suggestions
     </Link>
   );
@@ -428,7 +430,7 @@ export function ReviewDetailPage() {
           {decided.status === "accepted" && decided.path && (
             <p>
               <Link
-                className="underline"
+                className="inline-flex min-h-11 items-center underline"
                 to={`/?place=${encodeURIComponent(decided.path).replaceAll("%2F", "/")}`}
               >
                 See it on the map
@@ -436,7 +438,7 @@ export function ReviewDetailPage() {
             </p>
           )}
           <p>
-            <Link className="underline" to="/review">
+            <Link className="inline-flex min-h-11 items-center underline" to="/review">
               Back to the suggestions
             </Link>
           </p>

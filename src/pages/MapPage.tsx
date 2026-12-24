@@ -303,7 +303,10 @@ export function MapPage() {
       )}
 
       {data && !suggesting && (
-        <div className="absolute right-2 bottom-9 z-0 flex flex-col items-end gap-2 sm:bottom-8">
+        <div
+          className="absolute right-2 bottom-14 z-0 flex flex-col items-end gap-2 sm:bottom-8"
+          data-map-corner
+        >
           <button
             type="button"
             onClick={() => openSuggest("new")}
@@ -314,7 +317,7 @@ export function MapPage() {
           {SuggestPanel && (
             <Link
               to="/review"
-              className="rounded bg-background/90 px-2 py-1 text-sm underline shadow"
+              className="inline-flex min-h-11 items-center rounded bg-background/90 px-2 text-sm underline shadow"
             >
               Review suggestions
             </Link>
@@ -328,7 +331,10 @@ export function MapPage() {
       )}
 
       {data && (
-        <div className="pointer-events-none absolute bottom-9 left-2 z-0 sm:bottom-2">
+        <div
+          className="pointer-events-none absolute bottom-14 left-2 z-0 sm:bottom-2"
+          data-data-stamp
+        >
           <DataStamp source={data.source} branch={data.branch} commit={data.commit} />
         </div>
       )}

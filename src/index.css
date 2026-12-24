@@ -26,3 +26,12 @@
     outline-offset: 2px;
   }
 }
+
+/* Phone size (specs/screens/phone.md): on a touch screen, the map's zoom,
+   compass and location buttons are 44 pixels, not MapLibre's 29. */
+@media (pointer: coarse) {
+  .maplibregl-map .maplibregl-ctrl-group button {
+    width: 44px;
+    height: 44px;
+  }
+}
