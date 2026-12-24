@@ -55,8 +55,16 @@ COPY package.json ./
 COPY contracts ./contracts
 COPY server ./server
 COPY scripts/serve.ts scripts/data.ts ./scripts/
-COPY src/lib/config.ts src/lib/spam.ts src/lib/contracts.gen.ts ./src/lib/
+# The server imports plain modules from src/lib (settings, labels, the review's
+# field rows). Copy the folder whole: a list of single files went stale in
+# v0.4.2, when a new import was not added here and the image would not start.
+COPY src/lib ./src/lib
 COPY --from=build /app/dist ./dist
+
+# Fail the build, not the deploy, when the server imports a file this image
+# does not carry: resolve every import reachable from the entry point.
+RUN bun build --target=bun scripts/serve.ts --outdir /tmp/import-check \
+    && rm -rf /tmp/import-check
 
 # The data folder: a volume on a cluster. Owned by the app's user so a fresh
 # Docker volume is writable too.

@@ -69,3 +69,29 @@ jobs:
       # MapLibre worker) that `tsc -b` never sees.
       - name: Build
         run: bun run build
+
+  # The tests run from the repository, where every source file exists. The
+  # image carries only part of it, so build it and start it: v0.5.0 passed
+  # every test and its image would not start.
+  image:
+    name: Image builds and starts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the image
+        run: docker build --tag phlask-ng:check .
+      - name: Start it on the sample data and ask for the map
+        run: |
+          docker run --detach --name phlask-check --publish 127.0.0.1:4174:4174 phlask-ng:check
+          for i in $(seq 1 60); do
+            if curl --silent --fail --max-time 3 http://127.0.0.1:4174/readyz > /dev/null; then
+              curl --silent --fail --max-time 5 --output /dev/null http://127.0.0.1:4174/
+              curl --silent --fail --max-time 5 --output /dev/null http://127.0.0.1:4174/api/v0/sheets
+              echo "The image started and serves the app."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::The image did not become ready in 2 minutes."
+          docker logs phlask-check
+          exit 1
