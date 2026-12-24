@@ -9,7 +9,8 @@ import { authorize, beforeWrite } from "../../server/authorize.ts";
 
 export async function withApi<T>(
   binding: { gitDir: string; branch: string },
-  read: (client: Client) => Promise<T>,
+  /** `client`, typed; `get`, the raw answer to a GET of any path (`/api/v0/health`). */
+  read: (client: Client, get: (url: string) => Promise<Response>) => Promise<T>,
 ): Promise<T> {
   const app = Fastify();
   await app.register(gitsheetsApi, {
@@ -36,6 +37,7 @@ export async function withApi<T>(
   try {
     return await read(
       createClient({ baseUrl: "http://api.invalid/api", fetch: inject as typeof fetch }),
+      inject,
     );
   } finally {
     await app.close();

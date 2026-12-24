@@ -110,6 +110,10 @@ describe("the static export of the sample data", () => {
       "/auth/me",
       "Sign out",
       "Your account",
+      // Suggestions waiting on the map: no request, no filter, no panel section (specs/screens/pending.md).
+      "submissions-with-changes",
+      "Pending suggestions",
+      "Suggestions waiting",
     ]) {
       expect(code).not.toContain(write);
     }

@@ -155,6 +155,34 @@ export function factsOf(request: FastifyRequest): RequestFacts {
   };
 }
 
+/** The rule's facts from a plain Node request, for the app's own routes (server/pending.ts). */
+export function factsOfRaw(request: IncomingMessage): RequestFacts {
+  const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+  return {
+    remoteAddress: request.socket?.remoteAddress,
+    host: one(request.headers.host),
+    origin: one(request.headers.origin),
+  };
+}
+
+/**
+ * Who may read the waiting list: with no gate (sign-in off) anyone, as the
+ * rule's `read`; with one, `decideWaitingList`. The data API's list and
+ * detail ask this, and so does the map's route for suggestions waiting
+ * (specs/behaviors/pending.md § Who sees it), so the two cannot drift.
+ */
+export async function waitingListDecision(
+  facts: RequestFacts,
+  raw: IncomingMessage,
+  gate?: ReviewGate,
+): Promise<Decision> {
+  if (gate === undefined) {
+    return decide("read", facts);
+  }
+  const access = isLocalRequest(facts, "read") ? null : await gate.access(raw);
+  return decideWaitingList(facts, access, gate.reviewRole);
+}
+
 /** Whether a request is one of the waiting list's reads: by the route it matched, not its raw path. */
 export function isWaitingListRead(request: FastifyRequest, action: Action): boolean {
   if (action !== "read" || request.is404) {
@@ -173,8 +201,7 @@ export function makeAuthorize(gate?: ReviewGate): Authorize {
     const facts = factsOf(request);
     let decision: Decision;
     if (gate !== undefined && isWaitingListRead(request, action)) {
-      const access = isLocalRequest(facts, "read") ? null : await gate.access(request.raw);
-      decision = decideWaitingList(facts, access, gate.reviewRole);
+      decision = await waitingListDecision(facts, request.raw, gate);
     } else {
       decision = decide(action, facts);
     }
