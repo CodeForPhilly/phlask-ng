@@ -5,6 +5,8 @@ pr: null
 specs:
   - specs/behaviors/pending.md
   - specs/screens/pending.md
+  - specs/behaviors/sign-in.md
+  - specs/behaviors/suggestions.md
 upstream-specs:
   - gitsheets-api: GET /v0/submissions?include=changes (2.21.0)
 awaits:
@@ -15,9 +17,9 @@ awaits:
 
 ## Scope
 
-In: `gitsheets` and `gitsheets-api` 2.21.0; the map's one request becomes the data API's `GET /api/v0/submissions?include=changes`, and the app's stand-in route (`/api/phlask/v0/submissions-with-changes`, `server/pending.ts`, its in-memory cache) comes out; the submissions routes' private headers set by the app server; a suggestion whose changes cannot be read (`changes: null`); the points of suggested new places read by ref, only while the filter is on; version 0.5.2.
+In: `gitsheets` and `gitsheets-api` 2.21.0; the map's one request becomes the data API's `GET /api/v0/submissions?include=changes`, and the app's stand-in route (`/api/phlask/v0/submissions-with-changes`, `server/pending.ts`, its in-memory cache) comes out; the submissions routes' private headers set by the app server; a suggestion whose changes cannot be read (`changes: null`); the points of suggested new places read by ref, only while the filter is on; reads by ref at a submission decided by the waiting list's rule; version 0.5.2.
 
-Out: changing the data API; changing who may read a submission's branch by ref (an open question, below); the dev server's headers (sign-in is never on there).
+Out: changing the data API; the dev server's headers (sign-in is never on there).
 
 ## Implements
 
@@ -33,9 +35,13 @@ Made here (each in the spec):
 - **Unreadable suggestions:** counted in the filter's number, on no place, and one quiet line with a link to the review list.
 - **The dev server and `vite preview`** now show suggestions waiting: they mount the same data API, so the list with `include=changes` is there, with the waiting list open to anyone as it already is there.
 
-## Open question for the operators
+## Reads by ref at a submission
 
-With sign-in on, the waiting list's rule covers the `/api/v0/submissions` routes only. A read of the map's data with `?ref=` naming a submission's branch is a plain `read`, open to anyone, so a signed-out visitor who knows a submission's id and the path it changes can read the suggested record. The package's README names exactly this case and shows an `authorize` that refuses both. Recorded in [specs/behaviors/pending.md § What a read by ref shows](../specs/behaviors/pending.md#what-a-read-by-ref-shows); not changed here.
+Found while building this: with sign-in on, the waiting list's rule covered the `/api/v0/submissions` routes only, so a read with `?ref=` at a submission's branch was a plain `read`, and a signed-out visitor could read the suggested record. The package's README names this case. Closed in this plan, on the rule already set for the waiting list: a suggestion's proposed records are the waiting list's content, so they get the same rule.
+
+- The data API hands `authorize` the `ref` exactly as the request wrote it, not normalized, then resolves it itself. Its local backend resolves a submission's branch as `refs/heads/gitsheets/submissions/main/<id>`, `heads/gitsheets/…` and `gitsheets/submissions/…`, and its head commit by full id, by an abbreviation down to 7 characters, and in upper case. All of these read the suggested record anonymously before this change (probed against the app server).
+- So a rule on the ref's spelling cannot close it, but the package gives `authorize` enough: the raw `ref`. The app server resolves it with the same backend and asks git (`merge-base --is-ancestor`) whether the bound branch's tip contains the commit. Public: no ref, the branch by name, a commit the tip contains, a ref that names nothing. Anything else, and any name of a submission's branch, is the waiting list's ([specs/behaviors/pending.md § What a read by ref shows](../specs/behaviors/pending.md#what-a-read-by-ref-shows)). Fails closed. This also covers refs the server keeps for sync (`refs/phlask-ng/…`), which point at submission heads.
+- Routes covered: the records list, one record, an attachment, the sheets list (all `?ref=`), and `GET /api/v0/refs/{ref}`. A repeated `?ref=` is refused by the data API (`400`), so `authorize` seeing no ref there is harmless.
 
 ## Approach
 
@@ -51,7 +57,9 @@ With sign-in on, the waiting list's rule covers the `/api/v0/submissions` routes
 - [x] `?include=changes` answers as the plain list in every state (sign-in off, signed out, without access, with access, this computer, role unavailable, an unserved host), with `Cache-Control: private, no-store`, `Vary: Cookie` and `nosniff` (`test/pending.integration.test.ts`)
 - [x] `actor` is `{ "kind": "anonymous" }` on every listed suggestion
 - [x] `changes: null` with `changesError` for a submission with a record that does not parse; the answer stays 200
-- [x] A read by ref of a submission's record, signed out, with sign-in on: the answer recorded
+- [x] Reads by ref at a submission (one record, the records list, an attachment, the sheets list, the ref lookup): sign-in off 200; sign-in on 401 signed out, 403 without access, 200 with access and from this computer; private headers on each (`test/pending.integration.test.ts`)
+- [x] Every spelling refused signed out: `heads/…`, bare `gitsheets/submissions/…`, the head commit full, upper case, 12 and 7 characters; a submission's branch name that resolves to nothing is 401 too
+- [x] No ref, `ref=main`, `refs/heads/main`, `heads/main`, an abbreviated commit on main, `/v0/refs/main` and a ref that names nothing: byte for byte the data API's own, status and headers too, for an anonymous visitor on both servers
 - [x] Browser: one list call on load and none for points with the filter off; two suggested places, two record calls, once; off and on again, none; the unreadable line and its count; the review list still shows the unreadable suggestion
 - [x] The stand-in's path is in no code, test or spec
 - [x] Lint, format, typecheck, tests, both builds
@@ -65,7 +73,7 @@ With sign-in on, the waiting list's rule covers the `/api/v0/submissions` routes
 
 - **The bump alone** broke `tsc -b` (so `typecheck`, `build` and `build:static`): `server/pending.ts` built its submissions with `changes: PendingChange[]`, whose `status` is a `string`, and 2.21.0 types the list's `changes` as `ChangeSummary[]` with a status union. The file is gone with the stand-in. The tests on the bump alone: 261 of 262 passed; the one failure, `pull requests on: one for each suggestion` (a GitHub call with no `Authorization`), passed alone and in the full run afterwards, and touches nothing the bump changed.
 - **Checked against the installed package:** `include=changes` adds `changes: [{ sheet, path, status }]`; `changes: null` with `changesError` for a submission whose record does not parse, still `200`; `include=`, `include=actor` and `include=changes,` are `400 request_invalid`; the client is `submissions({ include: ['changes'] })`; the list's own headers are `Cache-Control: no-store` only. The error kept out of the cache was read in the code (`backend/submissions.js`, `memo` drops a rejection), not tested. The problem for a record that does not parse is `500 config_invalid` ("Sheet config invalid"), with the detail hidden; the README says only "the problem its detail answers with".
-- **A read by ref, signed out, sign-in on:** `GET /api/v0/sheets/resources/records/water/2100000501?ref=refs/heads/gitsheets/submissions/main/<id>` answers `200` with the suggested record, while `GET /api/v0/submissions?include=changes` answers `401` (`test/pending.integration.test.ts`). The open question above.
+- **A read by ref, signed out, sign-in on,** before the rule: `GET /api/v0/sheets/resources/records/water/2100000501?ref=refs/heads/gitsheets/submissions/main/<id>` answered `200` with the suggested record while the list answered `401`. After: `401`, with the list's message and the private headers.
 - **Call counts** (`test/pending.browser.test.ts`, React's production build): filter off, one list call and no record call; filter on with two suggested new places, the list again and two record calls, by ref at each submission's branch; off and on again, the list again and no record call.
 - **The image**, built and started locally as CI does: `/readyz`, `/`, `/api/v0/sheets` and `/api/v0/submissions?include=changes` all `200`, the last with `{"target":"refs/heads/main","total":0,"submissions":[]}` and the private headers.
 - This checkout's own data clone (`.data/phlask-data.git`, from 2026-12-20) predated the contract's geometry marks and made `build:static` fail with `geometry_undeclared`; a fresh clone of the sample data builds. Nothing in the repository changes for it.
@@ -73,4 +81,4 @@ With sign-in on, the waiting list's rule covers the `/api/v0/submissions` routes
 
 ## Follow-ups
 
-- Tracked as: the open question for the operators above (should reads by ref of a submission's branch follow the waiting list's rule with sign-in on).
+None.
