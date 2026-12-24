@@ -364,8 +364,10 @@ describe("the public endpoints the map reads", () => {
       for (const pathname of paths) {
         // oxlint-disable-next-line no-await-in-loop -- in order
         const response = await get(`http://api.invalid${pathname}`);
+        // oxlint-disable-next-line no-await-in-loop -- in order
+        const bytes = await response.arrayBuffer();
         out.push({
-          body: Buffer.from(await response.arrayBuffer()),
+          body: Buffer.from(bytes),
           type: response.headers.get("content-type"),
           cache: response.headers.get("cache-control"),
         });

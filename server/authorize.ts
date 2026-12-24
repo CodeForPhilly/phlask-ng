@@ -155,9 +155,11 @@ export function factsOf(request: FastifyRequest): RequestFacts {
   };
 }
 
+const firstOf = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
 /** The rule's facts from a plain Node request, for the app's own routes (server/pending.ts). */
 export function factsOfRaw(request: IncomingMessage): RequestFacts {
-  const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+  const one = firstOf;
   return {
     remoteAddress: request.socket?.remoteAddress,
     host: one(request.headers.host),

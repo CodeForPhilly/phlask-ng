@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { type ResourceType, resourceTypeValues } from "@/lib/contracts.gen.ts";
 import { type Filters } from "@/lib/filters.ts";
 import { resourceTypeLabels } from "@/lib/labels.ts";
@@ -12,6 +12,8 @@ interface Props {
   shownCount: number;
   onToggleType: (type: ResourceType) => void;
   onToggleClosed: (showClosed: boolean) => void;
+  /** After the filters: the Pending suggestions filter, for those who see it (specs/screens/pending.md). */
+  children?: ReactNode;
 }
 
 export function Legend({
@@ -21,6 +23,7 @@ export function Legend({
   shownCount,
   onToggleType,
   onToggleClosed,
+  children,
 }: Props) {
   // Open on wide screens; on a phone, closed until asked for, so the map shows.
   const [open, setOpen] = useState(() => window.matchMedia("(min-width: 640px)").matches);
@@ -84,6 +87,7 @@ export function Legend({
           <span className="flex-1 text-sm">Include closed or not working</span>
           <span className="text-sm tabular-nums">{closedCount.toLocaleString()}</span>
         </label>
+        {children}
       </div>
     </details>
   );
