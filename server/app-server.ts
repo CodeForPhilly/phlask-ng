@@ -4,9 +4,10 @@
 // The app server.
 //
 // - /api/…: the data API (gitsheets-api's Node handler). The waiting list's
-//   answers (/api/v0/submissions…) are made private: no shared or browser
-//   cache keeps them, and they vary with the session
-//   (specs/behaviors/pending.md § The request).
+//   answers (/api/v0/submissions…, and a read by a ref the bound branch has
+//   not reached, such as a submission's) are made private: no shared or
+//   browser cache keeps them, and they vary with the session
+//   (specs/behaviors/pending.md § The request, § What a read by ref shows).
 // - A file of the build: that file. /assets/ files carry a content hash and
 //   are cached for good; everything else is revalidated.
 // - Anything else (a GET or HEAD): index.html, so /review/<id> loads.
@@ -32,6 +33,7 @@ import { branchTip } from "./data-repo.ts";
 import { type DataSync } from "./data-sync.ts";
 import { DEFAULT_COMMIT_AUTHOR } from "./settings.ts";
 import { type SignIn } from "./sign-in.ts";
+import { type RefRule, refRule } from "./submission-refs.ts";
 
 export const DEFAULT_PORT = 4174;
 export const DEFAULT_HOST = "127.0.0.1";
@@ -127,6 +129,38 @@ export function isSubmissionsPath(url: string | undefined): boolean {
     return false;
   }
   return pathname === SUBMISSIONS_PATH || pathname.startsWith(`${SUBMISSIONS_PATH}/`);
+}
+
+/** The ref a data API read names: `?ref=` once, or the ref `/v0/refs/{ref}` resolves; else `null`. */
+export function readRef(method: string | undefined, url: string | undefined): string | null {
+  if (method !== "GET" && method !== "HEAD") {
+    return null;
+  }
+  const parsed = new URL(url ?? "/", "http://app.invalid");
+  const refsPrefix = `${API_PREFIX}/v0/refs/`;
+  if (parsed.pathname.startsWith(refsPrefix)) {
+    try {
+      const ref = parsed.pathname
+        .slice(refsPrefix.length)
+        .split("/")
+        .map(decodeURIComponent)
+        .join("/");
+      return ref === "" ? null : ref;
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed.pathname.startsWith(`${API_PREFIX}/v0/`)) {
+    return null;
+  }
+  const refs = parsed.searchParams.getAll("ref");
+  return refs.length === 1 && refs[0] !== "" ? (refs[0] ?? null) : null;
+}
+
+/** Whether a request reads the data at a ref the rule does not find public. */
+async function readsWaitingRef(request: IncomingMessage, refs: RefRule): Promise<boolean> {
+  const ref = readRef(request.method, request.url);
+  return ref !== null && !(await refs.isPublic(ref));
 }
 
 const PRIVATE_HEADERS = new Set(["cache-control", "vary", "x-content-type-options"]);
@@ -265,10 +299,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     options.commitAuthor ?? DEFAULT_COMMIT_AUTHOR,
   );
   const apiBackend = options.sync === undefined ? backend : options.sync.wrap(backend);
+  // Which reads by ref show suggestions (specs/behaviors/pending.md § What a read by ref shows).
+  const refs = refRule(backend, options.gitDir);
   const api = await createNodeHandler({
     prefix: API_PREFIX,
     backend: apiBackend,
-    authorize: makeAuthorize(options.signIn),
+    authorize: makeAuthorize(options.signIn, refs),
     beforeWrite,
   });
 
@@ -287,7 +323,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     if (options.signIn !== undefined && (await options.signIn.handle(request, response))) {
       return;
     }
-    if (isSubmissionsPath(request.url)) {
+    if (isSubmissionsPath(request.url) || (await readsWaitingRef(request, refs))) {
       keepPrivate(response);
     }
     api(request, response, () => {

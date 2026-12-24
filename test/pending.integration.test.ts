@@ -23,7 +23,7 @@ import { ROLE_TTL_MS, SignIn } from "../server/sign-in.ts";
 import { projectRoot } from "./support/devServer.ts";
 import { FakeGithub } from "./support/fakeGithub.ts";
 import { withApi } from "./support/injectApi.ts";
-import { pushUnparseable } from "./support/unparseable.ts";
+import { pushFile, pushUnparseable } from "./support/unparseable.ts";
 
 const LIST = "/api/v0/submissions";
 const WITH_CHANGES = "/api/v0/submissions?include=changes";
@@ -349,21 +349,147 @@ describe("what it says", () => {
   });
 });
 
-describe("a read by ref of a submission's record (specs/behaviors/pending.md § What a read by ref shows)", () => {
-  test("signed out, sign-in on: the list is refused, and the record as suggested is answered", async () => {
-    const ref = `refs/heads/gitsheets/submissions/${branch}/${ids.added}`;
-    const record = await call(
+/** A `?ref=` query for `value`. */
+const q = (value: string) => `?ref=${encodeURIComponent(value)}`;
+
+describe("a read by ref at a submission (specs/behaviors/pending.md § What a read by ref shows)", () => {
+  const ATTACHMENT = "invented-note.txt";
+  let ref = "";
+  let head = "";
+  const reads = () => {
+    return [
+      `/api/v0/sheets/resources/records/water/2100000501${q(ref)}`,
+      `/api/v0/sheets/resources/records${q(ref)}`,
+      `/api/v0/sheets/resources/records/water/2100000501/attachments/${ATTACHMENT}${q(ref)}`,
+      `/api/v0/sheets${q(ref)}`,
+      `/api/v0/refs/${ref}`,
+    ];
+  };
+
+  beforeAll(() => {
+    ref = `refs/heads/gitsheets/submissions/${branch}/${ids.added}`;
+    // An attachment beside the suggested record, on its branch only.
+    head = pushFile(
+      gitDir,
+      ref,
+      `resources/water/2100000501/${ATTACHMENT}`,
+      "Invented: an attachment on the suggestion's branch.\n",
+    );
+  });
+
+  test("sign-in off: 200 for anyone, with the private headers", async () => {
+    for (const pathname of reads()) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const answer = await call(off, pathname);
+      expect([pathname, answer.status]).toEqual([pathname, 200]);
+      expectPrivate(answer);
+    }
+    note("by ref, sign-in off", await call(off, reads()[0] ?? ""));
+  });
+
+  test("sign-in on: 401 signed out, 403 without access, 200 with access and from this computer", async () => {
+    const outsider = await sessionFor("invented-outsider");
+    const reader = await sessionFor("invented-reader");
+    for (const pathname of reads()) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const out = await call(on, pathname);
+      expect([pathname, out.status]).toEqual([pathname, 401]);
+      expect(json(out).detail).toBe(SIGN_IN_NEEDED);
+      expectPrivate(out);
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const without = await call(on, pathname, { cookie: outsider });
+      expect([pathname, without.status]).toEqual([pathname, 403]);
+      expect(json(without).detail).toBe(NO_REVIEW_ACCESS);
+      expectPrivate(without);
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const allowed = await call(on, pathname, { cookie: reader });
+      expect([pathname, allowed.status]).toEqual([pathname, 200]);
+      expectPrivate(allowed);
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const local = await call(on, pathname, { local: true });
+      expect([pathname, local.status]).toEqual([pathname, 200]);
+    }
+    const [one, , attachment] = reads();
+    expect(
+      (json(await call(on, one ?? "", { cookie: reader })).record as { name: string }).name,
+    ).toBe("Invented new");
+    expect((await call(on, attachment ?? "", { cookie: reader })).body.toString("utf8")).toContain(
+      "an attachment on the suggestion's branch",
+    );
+    note("by ref, sign-in on, signed out", await call(on, one ?? ""));
+    note("by ref, sign-in on, without access", await call(on, one ?? "", { cookie: outsider }));
+    note("by ref, sign-in on, with access", await call(on, one ?? "", { cookie: reader }));
+  });
+
+  test("every spelling of it is refused signed out: short names, the head commit by full and abbreviated id", async () => {
+    const short = ref.slice("refs/heads/".length);
+    for (const spelling of [
+      short,
+      `heads/${short}`,
+      head,
+      head.toUpperCase(),
+      head.slice(0, 12),
+      head.slice(0, 7),
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const record = await call(
+        on,
+        `/api/v0/sheets/resources/records/water/2100000501?ref=${encodeURIComponent(spelling)}`,
+      );
+      expect([spelling, record.status]).toEqual([spelling, 401]);
+      expectPrivate(record);
+      // oxlint-disable-next-line no-await-in-loop -- in order
+      const lookup = await call(on, `/api/v0/refs/${spelling}`);
+      expect([spelling, lookup.status]).toEqual([spelling, 401]);
+      seen.push(
+        `by ref, signed out, ref=${spelling}: record ${record.status}, refs ${lookup.status}`,
+      );
+    }
+    // A submission's branch by name is refused even when it names nothing.
+    const gone = await call(
       on,
-      `/api/v0/sheets/resources/records/water/2100000501?ref=${encodeURIComponent(ref)}`,
+      "/api/v0/sheets/resources/records?ref=gitsheets/submissions/main/00000000000000000000",
     );
-    const list = await call(on, WITH_CHANGES);
-    seen.push(
-      `read by ref, signed out, sign-in on: GET /api/v0/sheets/resources/records/water/2100000501?ref=${ref} -> ${record.status} ${record.body.toString("utf8").slice(0, 200)}`,
-    );
-    expect(list.status).toBe(401);
-    // The rule as it stands: a read by ref is a plain read, open to anyone. Recorded, not endorsed.
-    expect(record.status).toBe(200);
-    expect((json(record).record as { name: string }).name).toBe("Invented new");
+    expect(gone.status).toBe(401);
+  });
+
+  test("no ref, the branch by name and a commit on it: untouched for an anonymous visitor", async () => {
+    const health = json(await call(on, "/api/v0/health")) as { commit: string };
+    const paths = [
+      "/api/v0/sheets/resources/records/water/101",
+      "/api/v0/sheets/resources/records/water/101?ref=main",
+      "/api/v0/sheets/resources/records?ref=refs/heads/main",
+      `/api/v0/sheets/resources/records/water/101?ref=${health.commit.slice(0, 10)}`,
+      "/api/v0/sheets?ref=heads/main",
+      "/api/v0/refs/main",
+      "/api/v0/sheets/resources/records?ref=no-such-branch",
+    ];
+    const plain = await withApi({ gitDir, branch }, async (_client, get) => {
+      const out: { status: number; body: Buffer; cache: string | null; vary: string | null }[] = [];
+      for (const pathname of paths) {
+        // oxlint-disable-next-line no-await-in-loop -- in order
+        const response = await get(`http://api.invalid${pathname}`);
+        out.push({
+          status: response.status,
+          // oxlint-disable-next-line no-await-in-loop -- in order
+          body: Buffer.from(await response.arrayBuffer()),
+          cache: response.headers.get("cache-control"),
+          vary: response.headers.get("vary"),
+        });
+      }
+      return out;
+    });
+    for (const server of [on, off]) {
+      for (const [index, pathname] of paths.entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- in order
+        const answer = await call(server, pathname);
+        const expected = plain[index];
+        expect([pathname, answer.status]).toEqual([pathname, expected?.status ?? 0]);
+        expect(answer.body.equals(expected?.body ?? Buffer.alloc(0))).toBe(true);
+        expect(answer.headers["cache-control"] ?? null).toBe(expected?.cache ?? null);
+        expect(answer.headers.vary ?? null).toBe(expected?.vary ?? null);
+      }
+    }
   });
 });
 

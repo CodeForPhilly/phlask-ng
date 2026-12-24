@@ -5,7 +5,9 @@
 //   accept, reject, write     only a request from this computer
 //
 // With sign-in on (the app server, PHLASK_AUTH_PROVIDERS; `makeAuthorize`
-// with a gate), reading the waiting list (the submissions routes) also
+// with a gate), reading the waiting list (the submissions routes, and a read
+// by `ref` at anything the bound branch has not reached, such as a
+// submission's branch or its head commit: server/submission-refs.ts) also
 // needs a request from this computer, or a signed-in person whose role on
 // the data repository meets the setting: specs/behaviors/sign-in.md § Who
 // may see the waiting list. The rule reads the role only, never a provider's
@@ -32,12 +34,14 @@ import {
   type Action,
   type Actor,
   type Authorize,
+  type AuthorizeTarget,
   type BeforeWrite,
   type RequestFacts as LocalFacts,
   isLocalRequest,
 } from "gitsheets-api";
 import { FORM_AGE_HEADER, FORM_TRAP_HEADER, MIN_FILL_MS } from "../src/lib/spam.ts";
 import { type Access, type Role, meetsRole } from "./sign-in.ts";
+import { type RefRule, namesSubmissionBranch } from "./submission-refs.ts";
 
 /** What the rule reads from a request: the data API's local facts, and the two spam headers. */
 export interface RequestFacts extends LocalFacts {
@@ -183,14 +187,34 @@ export function isWaitingListRead(request: FastifyRequest, action: Action): bool
 }
 
 /**
- * The data API's `authorize`: the rule above, refusing with its status and
- * message. With a gate (sign-in on), the waiting list's reads ask it.
+ * Whether a read by `ref` shows the waiting list's content: a ref the rule
+ * does not find public. With no rule, a submission's branch by name.
  */
-export function makeAuthorize(gate?: ReviewGate): Authorize {
-  return async (request, action) => {
+export async function isSubmissionRefRead(
+  action: Action,
+  target: AuthorizeTarget | undefined,
+  refs?: RefRule,
+): Promise<boolean> {
+  const ref = target?.ref;
+  if (action !== "read" || ref === undefined) {
+    return false;
+  }
+  return refs === undefined ? namesSubmissionBranch(ref) : !(await refs.isPublic(ref));
+}
+
+/**
+ * The data API's `authorize`: the rule above, refusing with its status and
+ * message. With a gate (sign-in on), the waiting list's reads ask it: the
+ * submissions routes, and reads by a ref `refs` does not find public.
+ */
+export function makeAuthorize(gate?: ReviewGate, refs?: RefRule): Authorize {
+  return async (request, action, target) => {
     const facts = factsOf(request);
     let decision: Decision;
-    if (gate !== undefined && isWaitingListRead(request, action)) {
+    if (
+      gate !== undefined &&
+      (isWaitingListRead(request, action) || (await isSubmissionRefRead(action, target, refs)))
+    ) {
       decision = await waitingListDecision(facts, request.raw, gate);
     } else {
       decision = decide(action, facts);
