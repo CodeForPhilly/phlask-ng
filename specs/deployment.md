@@ -16,6 +16,7 @@ The app server (`bun run start`, [behaviors/suggestions.md § The app server](be
 ### The image
 
 - Built in stages from the Bun base image of the version in `.tool-versions`, pinned by version. The last stage holds only what the server needs: Bun, `git`, an SSH client, `tini`, CA certificates, the built app (`dist/`), the server's sources, the contracts (the sample data is built from them), and the production packages.
+- The server's sources include the plain modules it imports from `src/lib`, copied as a folder. The image's build resolves every import reachable from the entry point and fails when one is missing, and CI builds the image and starts it on the sample data for every pull request. `v0.5.0` passed every test and its image would not start, because a new import's file was not in the image (2026-12-24).
 - Runs as a user that is not root, by number (`1000:1000`), so a cluster can check it.
 - Its command is the server's entry point, `bun scripts/serve.ts` (what `bun run start` runs), under `tini`, so a stop signal reaches the server and it closes cleanly.
 - Holds no `.env`, no data clone, no key and no token. Settings come from the environment.
