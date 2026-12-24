@@ -12,6 +12,7 @@ The first features (the map, the data copy, the static demo) were built before t
 | [behaviors/sign-in.md](behaviors/sign-in.md) | Signing in with GitHub to see the waiting list (`PHLASK_AUTH_PROVIDERS`), sessions, roles, `/auth/me`, and the GitHub App that also opens the pull requests |
 | [screens/suggest.md](screens/suggest.md) | The suggestion form on the map |
 | [screens/review.md](screens/review.md) | The review screens for maintainers |
+| [screens/phone.md](screens/phone.md) | Every screen at phone size: no sideways scroll, nothing overlapping, 44-pixel tap targets, no text cut off |
 | [screens/account.md](screens/account.md) | Who is signed in, at the end of every screen's header: the avatar and name, Sign in and Sign out |
 | [deployment.md](deployment.md) | The app server as a container image and a Kubernetes base: settings, the data volume, health, what a cluster does not protect |
 
