@@ -10,6 +10,12 @@
 // endpoint, the installation lookup and the installation token mint (the
 // JWT's signature checked with a public key the test makes), each of which
 // can be told to fail (`fail`). Its clock is the test's (`now`).
+//
+// Permissions as GitHub enforced them on 2026-12-23: a mint asking for more
+// than the installation grants is refused with 422, and opening a pull
+// request with a token that cannot read the branches (an installation token
+// without Contents: read, or any token while `refsUnreadable` is set) is
+// refused with "422 Validation Failed (not all refs are readable)".
 
 import { type KeyObject, createHash, verify } from "node:crypto";
 import { type Server } from "bun";
@@ -61,6 +67,9 @@ export interface FakeUser {
   avatar_url: string;
 }
 
+/** A permission's level: none 0, read 1, write 2. */
+const level = (value: string | undefined): number => ["read", "write"].indexOf(value ?? "") + 1;
+
 /** A user access token lasts 8 hours, a refresh token about 6 months (GitHub's documented values). */
 export const USER_TOKEN_SECONDS = 28_800;
 export const REFRESH_TOKEN_SECONDS = 15_897_600;
@@ -73,6 +82,14 @@ export class FakeGithub {
   appId = "";
   appPublicKey: KeyObject | null = null;
   readonly installationId = 4242;
+  /** What the installation grants; a mint asking for more is refused with 422. */
+  installationPermissions: Record<string, "read" | "write"> = {
+    metadata: "read",
+    contents: "read",
+    pull_requests: "write",
+  };
+  /** Every open is refused as if the token could not read the branches (a token file without Contents: read). */
+  refsUnreadable = false;
   /** The fake's clock: token expiry. */
   now: () => number = () => Date.now();
   /** People, by login. */
@@ -95,7 +112,10 @@ export class FakeGithub {
   >();
   readonly #access = new Map<string, { login: string; expiresAt: number; pair: number }>();
   readonly #refresh = new Map<string, { login: string; expiresAt: number; pair: number }>();
-  readonly #installationTokens = new Map<string, number>();
+  readonly #installationTokens = new Map<
+    string,
+    { expiresAt: number; permissions: Record<string, string> }
+  >();
   #pairs = 0;
   readonly calls: FakeCall[] = [];
   readonly pulls: FakePull[] = [];
@@ -173,8 +193,18 @@ export class FakeGithub {
 
   /** Whether an installation token is one the fake minted and still good. */
   isInstallationToken(token: string): boolean {
-    const expires = this.#installationTokens.get(token);
-    return expires !== undefined && expires > this.now();
+    const found = this.#installationTokens.get(token);
+    return found !== undefined && found.expiresAt > this.now();
+  }
+
+  /** Whether a call's token cannot read the branches: GitHub's "not all refs are readable". */
+  #cannotReadRefs(authorization: string | null): boolean {
+    if (this.refsUnreadable) {
+      return true;
+    }
+    const token = /^Bearer (.+)$/u.exec(authorization ?? "")?.[1] ?? "";
+    const installation = this.#installationTokens.get(token);
+    return installation !== undefined && installation.permissions.contents === undefined;
   }
 
   #issue(login: string): Record<string, unknown> {
@@ -363,10 +393,19 @@ export class FakeGithub {
           return Response.json({ message: "Not Found" }, { status: 404 });
         }
         this.mints.push(body);
+        const granted = this.installationPermissions;
+        const asked =
+          (body as { permissions?: Record<string, string> } | null)?.permissions ?? granted;
+        if (Object.entries(asked).some(([name, value]) => level(granted[name]) < level(value))) {
+          return Response.json(
+            { message: "The permissions requested are not granted to this installation." },
+            { status: 422 },
+          );
+        }
         const token = `fake-installation-token-${crypto.randomUUID()}`;
         const expiresAt = this.now() + 60 * 60 * 1000;
         this.issued.push(token);
-        this.#installationTokens.set(token, expiresAt);
+        this.#installationTokens.set(token, { expiresAt, permissions: { ...asked } });
         return Response.json(
           { token, expires_at: new Date(expiresAt).toISOString().replace(/\.\d{3}Z$/u, "Z") },
           { status: 201 },
@@ -437,6 +476,19 @@ export class FakeGithub {
         base: string;
         maintainer_can_modify: boolean;
       };
+      if (this.#cannotReadRefs(request.headers.get("authorization"))) {
+        return Response.json(
+          {
+            message: "Validation Failed",
+            errors: [
+              { resource: "PullRequest", code: "custom", message: "not all refs are readable" },
+            ],
+            documentation_url: "https://docs.github.com/rest/pulls/pulls#create-a-pull-request",
+            status: "422",
+          },
+          { status: 422 },
+        );
+      }
       const exists = this.pulls.some((p) => p.state === "open" && p.head.ref === input.head);
       const sha = this.#headOf(input.head);
       if (this.refuseCreate || exists || sha === null) {

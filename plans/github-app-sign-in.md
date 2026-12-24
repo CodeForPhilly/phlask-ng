@@ -42,6 +42,8 @@ Made here (judgment, each in the spec):
 - `gitsheets-api`'s `githubAppToken` helper is not used: it needs the installation id, reads `Date.now()` directly (no clock to inject for the renewal tests), does not narrow the token, and its JWT function is not exported. `server/github-app.ts` follows its conventions (JWT `iat` 60 s back and `exp` 9 minutes ahead, renew 5 minutes before `expires_at`, one mint shared by concurrent calls).
 - `request_oauth_on_install` is `false` in the manifest: GitHub's docs do not call it recommended, and it would send the installer to the callback without a `state`.
 
+- **Correction, 2026-12-23 (v0.4.1):** the app needs "Contents: read" as well. This release's specs and manifest said Contents was not needed; on the sandbox, with only Metadata (read) and Pull requests (write), `POST /repos/{owner}/{repo}/pulls` with an installation token was refused with `422 Validation Failed (not all refs are readable)`. The manifest, the mint's narrowing and the specs are corrected in [signed-in-avatar](signed-in-avatar.md). For the app already registered, its owner adds the permission in the app's settings and the organization then accepts it on the installation. The push itself still goes over SSH with the deploy key.
+
 ## Implements
 
 - [specs/behaviors/sign-in.md](../specs/behaviors/sign-in.md): all of it.

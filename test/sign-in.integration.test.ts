@@ -139,7 +139,7 @@ interface Answer {
 function call(
   server: AppServer,
   pathname: string,
-  options: { method?: string; host?: string; headers?: Record<string, string> } = {},
+  options: { method?: string; host?: string; headers?: Record<string, string>; body?: string } = {},
 ): Promise<Answer> {
   const { port } = new URL(server.url);
   return new Promise((resolve, reject) => {
@@ -162,7 +162,7 @@ function call(
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(options.body);
   });
 }
 
@@ -525,6 +525,49 @@ describe("sign-in on", () => {
     expect(Object.keys(listAnswer.headers).filter((h) => h.startsWith("access-control-"))).toEqual(
       [],
     );
+  });
+
+  test("a signed-in person's suggestion stays anonymous: nothing of them in its commit or the API's answer", async () => {
+    const server = await startServer();
+    const cookie = await signInAs(server, "invented-reader");
+    const record = {
+      ...structuredClone(SAMPLE_RESOURCES[0]),
+      id: 2_100_000_101,
+      name: "Invented anonymous place",
+    };
+    const sent = await call(server, "/api/v0/submissions", {
+      method: "POST",
+      headers: {
+        cookie,
+        "content-type": "application/json",
+        "x-phlask-form-age": "5000",
+        "idempotency-key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ changes: [{ op: "upsert", sheet: "resources", record }] }),
+    });
+    expect(sent.status).toBe(201);
+    const id = (JSON.parse(sent.text) as { submission: { id: string } }).submission.id;
+    const ref = spawnSync(
+      "git",
+      [`--git-dir=${repo.gitDir}`, "for-each-ref", "--format=%(refname)", "refs/heads/gitsheets/"],
+      { encoding: "utf8" },
+    )
+      .stdout.split("\n")
+      .find((line) => line.endsWith(`/${id}`));
+    expect(ref).toBeDefined();
+    const commit = spawnSync(
+      "git",
+      [`--git-dir=${repo.gitDir}`, "log", "-1", "--format=%an%n%ae%n%cn%n%ce%n%B", ref ?? ""],
+      { encoding: "utf8" },
+    ).stdout;
+    const detail = await call(server, `/api/v0/submissions/${id}`, { headers: { cookie } });
+    expect(detail.status).toBe(200);
+    for (const text of [commit, sent.text, detail.text]) {
+      for (const who of ["invented-reader", "Invented reader", "github-101", "avatars.example"]) {
+        expect(text).not.toContain(who);
+      }
+    }
+    expect(commit.trim()).not.toBe("");
   });
 
   test("the loopback local-maintainer rule still works with sign-in on", async () => {

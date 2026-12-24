@@ -27,6 +27,19 @@ export interface GithubActor {
   token: () => Promise<string>;
 }
 
+/**
+ * What an installation token is narrowed to: exactly what the pull request
+ * calls need (specs/behaviors/pull-requests.md § The token's permissions).
+ * Contents (read) because GitHub will not open a pull request for a token
+ * that cannot read its branches ("not all refs are readable", seen on
+ * 2026-12-23); never write: git pushes with the deploy key.
+ */
+export const APP_TOKEN_PERMISSIONS: Readonly<Record<string, "read" | "write">> = {
+  metadata: "read",
+  contents: "read",
+  pull_requests: "write",
+};
+
 /** Renew this long before `expires_at`. */
 export const RENEW_MARGIN_MS = 5 * 60 * 1000;
 /** Assumed when GitHub gives no readable `expires_at`: GitHub's documented hour. */
@@ -73,7 +86,7 @@ export interface GithubAppTokensOptions {
   /** `owner/name`: the one repository the token is narrowed to, and whose installation is looked up. */
   repo: string;
   apiUrl: string;
-  /** The permissions a token is narrowed to. Default: pull requests, write. */
+  /** The permissions a token is narrowed to. Default: `APP_TOKEN_PERMISSIONS`. */
   permissions?: Record<string, "read" | "write">;
   now?: () => number;
 }
@@ -98,7 +111,7 @@ export class GithubAppTokens implements GithubActor {
     this.#key = options.privateKey;
     this.#repo = options.repo;
     this.#api = new URL(options.apiUrl.endsWith("/") ? options.apiUrl : `${options.apiUrl}/`);
-    this.#permissions = options.permissions ?? { pull_requests: "write" };
+    this.#permissions = { ...(options.permissions ?? APP_TOKEN_PERMISSIONS) };
     this.#now = options.now ?? (() => Date.now());
   }
 

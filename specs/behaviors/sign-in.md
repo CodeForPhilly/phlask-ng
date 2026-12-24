@@ -15,7 +15,7 @@ This is stages 1 and 2 of approach A in [plans/sign-in-design.md](../../plans/si
 ## Applies To
 
 - The app server (`bun run start`, the image, the Kubernetes base): [`server/sign-in.ts`](../../server/sign-in.ts) (sessions, routes, the role check), [`server/github-sign-in.ts`](../../server/github-sign-in.ts) (the GitHub provider and role resolver), [`server/github-app.ts`](../../server/github-app.ts) (installation tokens), [`server/authorize.ts`](../../server/authorize.ts), [`server/settings.ts`](../../server/settings.ts), [`scripts/serve.ts`](../../scripts/serve.ts).
-- The review screens ([screens/review.md](../screens/review.md)).
+- The review screens ([screens/review.md](../screens/review.md)), and who is signed in at the end of every screen's header ([screens/account.md](../screens/account.md)), in the app server's build.
 - Not the dev server or `vite preview`: they never sign anyone in, and their rule is v0.3.0's. Not the static site.
 
 ## Details
@@ -123,7 +123,7 @@ The waiting list is `GET /api/v0/submissions` and `GET /api/v0/submissions/{id}`
 | A session whose role could not be read again | `403`, the message above |
 | A session whose role meets it | Allowed, as the person `<provider>-<subject>` (such as `github-1234`) |
 
-Everything else is unchanged: the map's data is open, suggesting is open with the spam checks, and accept, reject and direct writes need the server's loopback ([suggestions.md § Who may do what](suggestions.md#who-may-do-what)). A signed-in person's suggestion is made as `anonymous`, exactly as anyone else's.
+Everything else is unchanged: the map's data is open, suggesting is open with the spam checks, and accept, reject and direct writes need the server's loopback ([suggestions.md § Who may do what](suggestions.md#who-may-do-what)). A signed-in person's suggestion is made as `anonymous`, exactly as anyone else's: nothing of the person (login, name, avatar, `github-<id>`) is in its commit, its branch or what the API answers about it.
 
 ### `/auth/me`
 
@@ -145,7 +145,7 @@ Signed out, `signedIn` is `false` and `provider`, `login`, `name`, `avatarUrl` a
 
 **Cross-origin, opt-in, display only.** It sends no CORS headers unless the request's `Origin` is one of `PHLASK_AUTH_ME_ORIGINS`. For a listed origin it sends `Access-Control-Allow-Origin: <that origin>`, `Access-Control-Allow-Credentials: true` and `Vary: Origin`, and answers `OPTIONS` with `204` allowing `GET`. So a page on another origin of the same site (the static site on `www.example.org` reading a server on `review.example.org`) can show "signed in as". It works only when the two are **same-site** (share a registrable domain): the session cookie is `SameSite=Lax`, and browsers increasingly block third-party cookies anyway, so a page on `codeforphilly.github.io` would always see `signedIn: false`. It grants nothing: the list, and every decision, is the server's, on the server's own origin.
 
-The static site does not call it in this release: the server side is ready, the display is not built.
+The app server's own build reads it once per page load and shows the signed-in person's avatar and name, or a Sign in link, at the end of every screen's header ([screens/account.md](../screens/account.md)), to that person only, in their own browser. The static site does not call it: its build holds no such control, and the cross-origin display is not built.
 
 ### Seams for other providers
 
@@ -171,5 +171,5 @@ Not designed yet: where the role mapping lives (a setting, a file, a sheet in th
 
 - **The server decides.** Every rule is on the server and reads the role; the browser is told who is signed in for display only.
 - **Off is v0.3.0.** With no sign-in setting, nothing answers differently.
-- **One app, least permission.** The app asks for Metadata (read) and Pull requests (read and write) in this release, nothing more, and is installed on the data repository alone.
+- **One app, least permission.** The app asks for Metadata (read), Contents (read) and Pull requests (read and write), nothing more, and is installed on the data repository alone. Contents (read) is there because GitHub will not open a pull request for a token that cannot read its head and base branches (found on the sandbox on 2026-12-23, [deployment.md § The GitHub App](../deployment.md#the-github-app)); it does not let the app push: git still goes over SSH with the deploy key.
 - **Nothing secret leaves the server.** Not in a log, a status, a page, an error or a URL.

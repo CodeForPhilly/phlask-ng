@@ -40,6 +40,9 @@ export type PullRequestProblem =
   | `rate limited until ${string}`
   | "GitHub could not be reached"
   | "GitHub refused the pull request"
+  | "the app cannot read the branches (grant it Contents: read)"
+  | "the token cannot read the branches (grant it Contents: read)"
+  | "the app is not granted the permissions it asks for (accept them on the installation)"
   | "the token file cannot be read"
   | "the app could not get an installation token"
   | "the pull request call failed";
@@ -190,7 +193,14 @@ export function pullRequestBody(id: string, reviewBaseUrl: string | null): strin
 /** A failed call; its message is already redacted. */
 class CallFailure extends Error {
   override name = "CallFailure";
-  readonly kind: "refused" | "forbidden" | "rate" | "unreachable" | "invalid" | "other";
+  readonly kind:
+    | "refused"
+    | "forbidden"
+    | "rate"
+    | "unreachable"
+    | "invalid"
+    | "unreadable"
+    | "other";
   readonly status: number | null;
   readonly retryAt: number | null;
   constructor(
@@ -204,6 +214,13 @@ class CallFailure extends Error {
     this.status = status;
     this.retryAt = retryAt;
   }
+}
+
+/** Whether a thrown error carries this HTTP status (a GithubAppError from a mint, say). */
+function isStatus(error: unknown, status: number): boolean {
+  return (
+    error instanceof Error && "status" in error && (error as { status: unknown }).status === status
+  );
 }
 
 /** The pass's budget of calls is spent: stop quietly. */
@@ -344,9 +361,11 @@ export class PullRequests {
         token = await this.#token();
       } catch (error) {
         problems.push(
-          this.#credential === "github-app"
-            ? "the app could not get an installation token"
-            : "the token file cannot be read",
+          this.#credential !== "github-app"
+            ? "the token file cannot be read"
+            : isStatus(error, 422)
+              ? "the app is not granted the permissions it asks for (accept them on the installation)"
+              : "the app could not get an installation token",
         );
         this.#log(`pull requests: ${redactToken(String(error), this.#lastToken)}`);
         return { reject };
@@ -397,7 +416,8 @@ export class PullRequests {
       const problem = this.#problemOf(failure);
       problems.push(problem);
       this.#log(`pull requests: could not ${what}: ${problem}. GitHub said: ${failure.message}`);
-      // Only a refused open is about one suggestion; anything else stops the pass.
+      // Only a refused open is about one suggestion; anything else stops the pass,
+      // branches the token cannot read included (every open would meet it).
       return failure.kind !== "invalid";
     };
 
@@ -514,7 +534,8 @@ export class PullRequests {
       created = isPull(answer) ? answer : null;
     } catch (error) {
       // 422: one exists for this head already (an open that landed, its answer lost).
-      if (!(error instanceof CallFailure) || error.status !== 422) {
+      // Not when the branches cannot be read: nothing was opened.
+      if (!(error instanceof CallFailure) || error.status !== 422 || error.kind !== "invalid") {
         throw error;
       }
       created = (await this.#byHead(call, sub.id)).find((pr) => pr.state === "open") ?? null;
@@ -609,6 +630,10 @@ export class PullRequests {
         return "GitHub could not be reached";
       case "invalid":
         return "GitHub refused the pull request";
+      case "unreadable":
+        return this.#credential === "github-app"
+          ? "the app cannot read the branches (grant it Contents: read)"
+          : "the token cannot read the branches (grant it Contents: read)";
       default:
         return "the pull request call failed";
     }
@@ -699,7 +724,13 @@ export class PullRequests {
       throw new CallFailure(message, "forbidden", status);
     }
     if (status === 422) {
-      throw new CallFailure(message, "invalid", status);
+      // GitHub's answer when the token cannot read the head or base branch
+      // (no Contents: read), as seen on 2026-12-23.
+      throw new CallFailure(
+        message,
+        /not all refs are readable/iu.test(reason) ? "unreadable" : "invalid",
+        status,
+      );
     }
     if (status >= 500) {
       throw new CallFailure(message, "unreachable", status);

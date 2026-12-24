@@ -13,24 +13,24 @@ From the data API: `GET /v0/submissions` (the list) and `GET /v0/submissions/{id
 
 From the server, outside the API: `GET /syncz`, only to know whether sync is on ([behaviors/sync.md § Status](../behaviors/sync.md#status-syncz)). When it cannot be read (the dev server answers it with the app's page; another origin sends no CORS headers), sync is taken to be off.
 
-From the server, outside the API: `GET /auth/me`, only to know whether sign-in is on and who is signed in. When it is not JSON (sign-in off: the server answers it with the app's page), sign-in is taken to be off and nothing below about signing in shows.
+From the server, outside the API: `GET /auth/me`, only to know whether sign-in is on and who is signed in, read once per page load and shared with the header ([account.md](account.md)). When it is not JSON (sign-in off: the server answers it with the app's page), sign-in is taken to be off and nothing below about signing in shows.
 
 ### Signing in
 
-With sign-in on, at the top of the list and of the detail, under the heading:
+Who is signed in, and signing in and out, are the header's ([account.md](account.md)): every screen shows them there, the review screens included. The review screens add only what explains a refusal, at the top of the list and of the detail, under the heading:
 
 - **Signed out, and the list answers `401`:** one sentence, "Only people with access to the data repository can see the suggestions waiting for review.", and a **Sign in with GitHub** button, a link to `/auth/github/login?return=<this page>`. The list and its error state are not shown.
-- **Signed in, and the list answers `403`:** "You need access to the data repository to review suggestions." (or the server's message when the role could not be checked), then the signed-in line below.
-- **Signed in:** "Signed in as <login>" and a **Sign out** button (a form that posts to `/auth/logout`), then the list as it is today.
-- **Signed out, and the list loads anyway** (a request from the server's own computer): the list, and the Sign in button with no sentence.
+- **Signed in, and the list answers `403`:** "You need access to the data repository to review suggestions." (or the server's message when the role could not be checked), with a "Try again" button. The header shows who is signed in, and the Sign out button.
+- **Signed in, and the list loads:** nothing here; the list as it is today.
+- **Signed out, and the list loads anyway** (a request from the server's own computer): nothing here; the header's Sign in link.
 
-The button and the sign-out control are 44 pixels tall at least, like the screen's other buttons, and are real links and buttons, so a keyboard and a screen reader use them as such. No avatar is shown.
+The button is 44 pixels tall at least, like the screen's other buttons, and is a real link, so a keyboard and a screen reader use it as such. The screen makes no `/auth/me` call of its own: it reads the page's one answer ([account.md § Data Requirements](account.md#data-requirements)).
 
 ## Display Rules
 
 ### The list
 
-- A heading, "Suggestions to review", and a link back to the map.
+- A header row with a link back to the map and, at its end, who is signed in ([account.md](account.md)); then a heading, "Suggestions to review".
 - A line saying that only a maintainer running the app on their own computer can accept or reject, for now. With sign-in off, it starts "Anyone can read these."; with it on, that sentence is left out. With sync on, a second sentence: "A maintainer can also accept one by merging its branch in the data repository, or reject it by deleting the branch."
 - One row per open submission, newest first: its subject, when it was sent, and whether it adds a place or changes one when the subject says so. Each row is a link to its detail.
 - No open submissions: "Nothing to review."

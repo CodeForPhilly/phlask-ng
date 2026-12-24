@@ -175,8 +175,23 @@ export interface SignInState {
   provider: string | null;
   login: string | null;
   name: string | null;
+  /** The person's picture, an http(s) address; `null` when there is none, or it is not one. */
+  avatarUrl: string | null;
   role: string | null;
   providers: { id: string; loginPath: string }[];
+}
+
+/** An http(s) address, or `null`: anything else is not put in an image's `src`. */
+function imageUrl(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -203,6 +218,7 @@ export async function signInState(signal?: AbortSignal): Promise<SignInState | n
       provider: typeof body.provider === "string" ? body.provider : null,
       login: typeof body.login === "string" ? body.login : null,
       name: typeof body.name === "string" ? body.name : null,
+      avatarUrl: imageUrl(body.avatarUrl),
       role: typeof body.role === "string" ? body.role : null,
       providers: body.providers.filter(
         (p): p is { id: string; loginPath: string } =>
@@ -214,4 +230,16 @@ export async function signInState(signal?: AbortSignal): Promise<SignInState | n
   } catch {
     return null;
   }
+}
+
+let pageSignIn: Promise<SignInState | null> | null = null;
+
+/**
+ * The page's one answer from /auth/me (specs/screens/account.md § Data
+ * Requirements): asked the first time, then shared by every part of the page
+ * until the next full load. Never aborted, since another part may be waiting.
+ */
+export function pageSignInState(): Promise<SignInState | null> {
+  pageSignIn ??= signInState();
+  return pageSignIn;
 }

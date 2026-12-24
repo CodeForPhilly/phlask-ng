@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type AppServer, SYNC_PATH, startAppServer } from "../server/app-server.ts";
 import { ensureDataRepo } from "../server/data-repo.ts";
-import { GithubAppTokens } from "../server/github-app.ts";
+import { APP_TOKEN_PERMISSIONS, GithubAppTokens } from "../server/github-app.ts";
 import { DataSync, type SyncStatus, submissionPrefix } from "../server/data-sync.ts";
 import {
   MAX_CALLS_PER_PASS,
@@ -391,6 +391,39 @@ describe("pull requests on: one for each suggestion", () => {
     expect(fake.pullsFor(`${BRANCH}${refused}`).length).toBe(1);
     expect(await copy.status()).toMatchObject({ pullRequestsPending: 0, pullRequestProblem: null });
   });
+
+  test("a token that cannot read the branches: its own phrase, the pass stopped, healed once it can", async () => {
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const copy = await startCopy(upstream, fake);
+    // GitHub's answer on 2026-12-23 to a token without Contents: read.
+    fake.refsUnreadable = true;
+    const first = await suggest(copy);
+    const second = await suggest(copy);
+    await copy.sync.settled();
+    const before = fake.calls.length;
+    await copy.sync.sync();
+    const pass = fake.calls.slice(before);
+    // One open refused, then no more calls: not a read-back by head, not the second open.
+    expect(pass.filter((c) => c.method === "POST").length).toBe(1);
+    expect(pass.at(-1)).toMatchObject({ method: "POST", path: `/repos/${REPO}/pulls` });
+    expect(fake.pulls).toEqual([]);
+    expect(refIn(upstream, `${PREFIX}${first}`)).not.toBeNull();
+    expect(await copy.status()).toMatchObject({
+      state: "ok",
+      pullRequestsPending: 2,
+      pullRequestProblem: "the token cannot read the branches (grant it Contents: read)",
+    });
+    expect(
+      copy.logs.some((line) => line.includes("422 Validation Failed (not all refs are readable)")),
+    ).toBe(true);
+    // Contents: read granted: the next pass opens both.
+    fake.refsUnreadable = false;
+    await copy.sync.sync();
+    expect(fake.pullsFor(`${BRANCH}${first}`).length).toBe(1);
+    expect(fake.pullsFor(`${BRANCH}${second}`).length).toBe(1);
+    expect(await copy.status()).toMatchObject({ pullRequestsPending: 0, pullRequestProblem: null });
+  });
 });
 
 describe("pull requests on: closing and rejecting", () => {
@@ -642,10 +675,18 @@ describe("pull requests as the GitHub App", () => {
       expect(fake.isInstallationToken(bearer)).toBe(true);
       expect(each.authorization).not.toContain(TOKEN);
     }
-    // Narrowed to the data repository and the one permission the calls need.
+    // Narrowed to the data repository and exactly the permissions the calls need.
     expect(fake.mints).toEqual([
-      { repositories: ["invented-data"], permissions: { pull_requests: "write" } },
+      {
+        repositories: ["invented-data"],
+        permissions: { metadata: "read", contents: "read", pull_requests: "write" },
+      },
     ]);
+    expect(APP_TOKEN_PERMISSIONS).toEqual({
+      metadata: "read",
+      contents: "read",
+      pull_requests: "write",
+    });
     expect(await copy.status()).toMatchObject({
       pullRequests: "on",
       pullRequestCredential: "github-app",
@@ -683,6 +724,71 @@ describe("pull requests as the GitHub App", () => {
     delete fake.fail.mint;
     await copy.sync.sync();
     expect(fake.pullsFor(`${BRANCH}${id}`).length).toBe(1);
+  });
+
+  test("branches the app cannot read: the app's phrase, then healed at the next pass", async () => {
+    const upstream = await newUpstream();
+    const fake = appFake(upstream);
+    // A token narrowed as v0.4.0 narrowed it, without Contents: GitHub refuses the open.
+    const old = new GithubAppTokens({
+      appId: fake.appId,
+      privateKey: keys.privateKey,
+      repo: REPO,
+      apiUrl: fake.url,
+      permissions: { pull_requests: "write" },
+    });
+    const copy = await startCopy(upstream, fake, { token: old.token, credential: "github-app" });
+    const id = await suggest(copy);
+    await copy.sync.settled();
+    expect(fake.pulls).toEqual([]);
+    expect(await copy.status()).toMatchObject({
+      pullRequestsPending: 1,
+      pullRequestProblem: "the app cannot read the branches (grant it Contents: read)",
+    });
+
+    // This release's token reads them; with the fake refusing anyway, the same phrase, then healed.
+    const app = new GithubAppTokens({
+      appId: fake.appId,
+      privateKey: keys.privateKey,
+      repo: REPO,
+      apiUrl: fake.url,
+    });
+    fake.refsUnreadable = true;
+    const now = await startCopy(upstream, fake, { token: app.token, credential: "github-app" });
+    expect(await now.status()).toMatchObject({
+      pullRequestProblem: "the app cannot read the branches (grant it Contents: read)",
+    });
+    fake.refsUnreadable = false;
+    await now.sync.sync();
+    expect(fake.pullsFor(`${BRANCH}${id}`).length).toBe(1);
+    expect(await now.status()).toMatchObject({ pullRequestsPending: 0, pullRequestProblem: null });
+  });
+
+  test("an installation that has not accepted Contents: read refuses the mint; accepted, it heals", async () => {
+    const upstream = await newUpstream();
+    const fake = appFake(upstream);
+    // Registered before v0.4.1: the owner added the permission, the organization has not accepted it.
+    fake.installationPermissions = { metadata: "read", pull_requests: "write" };
+    const app = new GithubAppTokens({
+      appId: fake.appId,
+      privateKey: keys.privateKey,
+      repo: REPO,
+      apiUrl: fake.url,
+    });
+    const copy = await startCopy(upstream, fake, { token: app.token, credential: "github-app" });
+    const id = await suggest(copy);
+    await copy.sync.settled();
+    expect(fake.pulls).toEqual([]);
+    expect(await copy.status()).toMatchObject({
+      pullRequestsPending: 1,
+      pullRequestProblem:
+        "the app is not granted the permissions it asks for (accept them on the installation)",
+    });
+    expect(copy.logs.join("\n")).toContain("not granted to this installation");
+    fake.installationPermissions = { metadata: "read", contents: "read", pull_requests: "write" };
+    await copy.sync.sync();
+    expect(fake.pullsFor(`${BRANCH}${id}`).length).toBe(1);
+    expect(await copy.status()).toMatchObject({ pullRequestsPending: 0, pullRequestProblem: null });
   });
 
   test("the token file's path is unchanged: /syncz says token-file", async () => {
