@@ -155,23 +155,11 @@ export function factsOf(request: FastifyRequest): RequestFacts {
   };
 }
 
-const firstOf = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
-
-/** The rule's facts from a plain Node request, for the app's own routes (server/pending.ts). */
-export function factsOfRaw(request: IncomingMessage): RequestFacts {
-  const one = firstOf;
-  return {
-    remoteAddress: request.socket?.remoteAddress,
-    host: one(request.headers.host),
-    origin: one(request.headers.origin),
-  };
-}
-
 /**
  * Who may read the waiting list: with no gate (sign-in off) anyone, as the
- * rule's `read`; with one, `decideWaitingList`. The data API's list and
- * detail ask this, and so does the map's route for suggestions waiting
- * (specs/behaviors/pending.md § Who sees it), so the two cannot drift.
+ * rule's `read`; with one, `decideWaitingList`. The data API's list (with
+ * `include=changes` too, the map's one request: specs/behaviors/pending.md §
+ * Who sees it) and detail ask this.
  */
 export async function waitingListDecision(
   facts: RequestFacts,
