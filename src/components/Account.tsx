@@ -75,7 +75,7 @@ export function AccountControl({ className }: { className?: string }) {
       data-account="signed-in"
     >
       <Avatar key={me.avatarUrl ?? ""} url={me.avatarUrl} name={name} />
-      <span className="max-w-48 truncate font-medium" title={name} data-account-name>
+      <span className="max-w-24 truncate font-medium sm:max-w-48" title={name} data-account-name>
         {name}
       </span>
       <form method="post" action="/auth/logout">

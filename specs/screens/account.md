@@ -37,7 +37,7 @@ What it shows:
 
 **Sign out** is a form that posts to `/auth/logout`, as on the review screen before. Its button reads "Sign out"; the control as a whole is a group labelled "Your account", so a screen reader announces the name with it.
 
-**Long names** are cut with an ellipsis at about 12 rem; the whole name is the element's `title`.
+**Long names** are cut with an ellipsis at about 12 rem, and at about 6 rem below 640 pixels wide, so the map's corner column clears the data stamp on a phone ([phone.md](phone.md)); the whole name is the element's `title`.
 
 ## Actions
 

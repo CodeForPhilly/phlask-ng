@@ -141,29 +141,49 @@ export function writeFailure(error: unknown): string {
 /** Where the server says whether it syncs with the data repository (specs/behaviors/sync.md § Status). */
 export const SYNC_PATH = "/syncz";
 
+/** What the review screens read at `/syncz` (specs/screens/review.md § Data Requirements). */
+export interface ServerSync {
+  /** The server pushes to the data repository and follows it. */
+  sync: boolean;
+  /** The server opens a pull request on GitHub for each suggestion. */
+  pullRequests: boolean;
+}
+
+/** Neither: what the screens assume until `/syncz` answers, or when it cannot be read. */
+export const NO_SERVER_SYNC: ServerSync = { sync: false, pullRequests: false };
+
 /**
  * Whether the server pushes to the data repository and follows it, so a
- * suggestion can be accepted there too. `false` whenever it cannot tell: the
- * dev server answers the path with the app's page, and another origin sends
- * no CORS headers.
+ * suggestion can be accepted there too, and whether it opens a pull request
+ * for each. Both `false` whenever it cannot tell: the dev server answers the
+ * path with the app's page, and another origin sends no CORS headers.
  */
-export async function serverSyncs(
+export async function serverSync(
   signal?: AbortSignal,
   origin: string | undefined = import.meta.env.VITE_API_ORIGIN,
-): Promise<boolean> {
+): Promise<ServerSync> {
   try {
     const response = await fetch(`${(origin ?? "").replace(/\/+$/u, "")}${SYNC_PATH}`, {
       signal,
       headers: { accept: "application/json" },
     });
     if (!response.ok) {
-      return false;
+      return NO_SERVER_SYNC;
     }
-    const body = (await response.json()) as { sync?: unknown };
-    return body.sync === "on";
+    const body = (await response.json()) as { sync?: unknown; pullRequests?: unknown };
+    const sync = body.sync === "on";
+    return { sync, pullRequests: sync && body.pullRequests === "on" };
   } catch {
-    return false;
+    return NO_SERVER_SYNC;
   }
+}
+
+/** Whether the server syncs with the data repository: `serverSync`'s first flag. */
+export async function serverSyncs(
+  signal?: AbortSignal,
+  origin: string | undefined = import.meta.env.VITE_API_ORIGIN,
+): Promise<boolean> {
+  return (await serverSync(signal, origin)).sync;
 }
 
 /** Where the server says who is signed in (specs/behaviors/sign-in.md § /auth/me). */

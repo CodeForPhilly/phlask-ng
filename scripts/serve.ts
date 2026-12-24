@@ -206,6 +206,7 @@ try {
     allowedHosts,
     sync,
     signIn,
+    commitAuthor: settings.commitAuthor,
   });
   if (signIn !== undefined) {
     log(

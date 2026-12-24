@@ -87,22 +87,64 @@ The server never calls the merge API. A pass makes at most 6 calls; what is left
 
 ### The pull request
 
-- **Title:** the submission's subject, the line the data API shows in the review list. As the data API's own GitHub mirror does (`gitsheets-api`, `github/text.js`, `pullRequestTitle`): on one line, at most 100 characters, with what GitHub would act on made inert (`@` mentions, `#` references, `<` and `>`, `://`); `Submission <id>` if the subject is empty.
-- **Body,** made by the server, never from the visitor's own words:
+The title and the body say what is suggested. The server reads it from the suggestion itself, in its own clone: the records the suggestion's branch changes, each before and after, as the review detail shows them. It reads them with a reader of its own, so it does not depend on the data API being mounted yet.
 
-  ```
-  A suggestion sent through the map and taken by the phlask-ng server, submission `<id>`.
+**Why (v0.4.2).** Until v0.4.1 the title was the submission's subject (the commit's first line, written by the browser that sent it), read through the data API's backend. The server's first pass runs at start, before the data API is mounted, and that pass had no backend to read with: every pull request opened by a start pass was titled `Submission <id>`, with nothing about what it held. A suggestion gets its pull request at a start pass whenever the pass after its push did not open one (GitHub refused, as on 2026-12-23 before the app had Contents: read; or the server restarted), so a suggestion still waiting for its pull request when the server restarted got the bare id. A pull request opened by the pass right after a suggestion was sent had the subject (`Suggest an edit to Sugarhouse (bathroom/5248627662)`): the same code, with the backend in place.
 
-  Review it on the map: https://<host>/review/<id>
+#### The title
 
-  Merge with a merge commit to accept. Close without merging to reject.
+From the first record the suggestion changes on the resources sheet (a suggestion from the map changes exactly one). Its **name** is the record's `name` after the change, else before it; its **address** the same with `address`; its **path** is `<type>/<id>` (`bathroom/5248627662`); its **noun** the place's type in words, in lower case (`water source`, `food site`, `foraging site`, `bathroom`; `place` for a type the app does not know).
 
-  Squash and rebase merges do not accept it: the suggestion stays open.
-  ```
+| The suggestion | Title |
+| --- | --- |
+| An edit, with a name | `Suggest an edit to <name> (<path>)` |
+| An edit, no name, an address | `Suggest an edit to <address> (<path>)` |
+| An edit, neither | `Suggest an edit to <path>` |
+| A new place, with a name | `Suggest a new <noun>: <name>` |
+| A new place, no name, an address | `Suggest a new <noun> at <address>` |
+| A new place, neither | `Suggest a new <noun> (<path>)` |
+| Removing a place (the data's policy refuses it; shown if it ever comes) | `Suggest removing <name> (<path>)`, or `Suggest removing <path>` |
 
-  The review line is there only when the review link is known.
+More than one record: `, and <n> more` is added (`Suggest a new bathroom: Example Hall, and 1 more`).
 
-No personal data is added beyond what the subject holds (a place's name, as the visitor wrote it).
+- **The name and the address are a stranger's words.** Each has control characters and line breaks turned to spaces, its white space run together, and is cut to 60 characters (`…` at the end when cut). The whole title is then made inert as the data API's own GitHub mirror does (`gitsheets-api`, `github/text.js`): `@` mentions, `#` references, `<` and `>`, and `://` are replaced by look-alike characters GitHub does not act on, and the title is cut to 100 characters.
+- **When the content cannot be read** (the branch is gone from the clone, or holds no record of a sheet): the submission's subject, made inert and cut the same way, as before v0.4.2; `Submission <id>` only when that is empty too. Never the bare id when the suggestion's records can be read.
+
+#### The body
+
+Made by the server:
+
+````
+A suggestion sent through the map and taken by the phlask-ng server, submission `<id>`.
+
+What it changes, as the visitor wrote it:
+
+```text
+A change to bathroom/5248627662
+Name: Sugarhouse -> Sugarhouse Cafe
+Who can use it: Open to everyone -> Customers only
+```
+
+Review it on the map: https://<host>/review/<id>
+
+Merge with a merge commit to accept. Close without merging to reject.
+
+Squash and rebase merges do not accept it: the suggestion stays open.
+````
+
+- **The summary,** for each record the suggestion changes, in the words of the review detail ([screens/review.md § The detail](../screens/review.md#the-detail)):
+  - **A change:** `A change to <path>`, then each field that differs, `<label>: <before> -> <after>`, `none` for a field with no value.
+  - **A new place:** `A new <noun> at <path>`, then `Type: <type>`, `Name: <name>` and `Address: <address, with city, state and ZIP>`, `none` for one it lacks.
+  - **Removing a place:** `Removes <path>`.
+  - Only the fields a visitor gives, which the map shows to anyone; the fields the app sets (id, dates, version, source, verification) are left out. At most 20 field lines in all, then `and <n> more fields`; each value on one line (control characters and line breaks to spaces) and cut to 200 characters.
+- **Stranger's words are code, never markdown.** The summary is a fenced code block (`text`), whose fence is a run of backticks longer than any in the summary (at least three), so nothing in it can close the block. GitHub renders nothing inside a code block: no mention, no `#` reference, no link, no HTML, no image. This was chosen over escaping markdown, which has to know every construct GitHub turns into a link or a notice (autolinked URLs, `@` and `#`, emoji, HTML) and fails open when it misses one; a code block fails closed.
+- The review line is there only when the review link is known. When the content cannot be read, the summary is left out and the rest stays.
+
+**No personal data.** A submission holds its records, its subject, when it was sent, and its actor: always `Anonymous` for a suggestion from the map, a signed-in person's included ([sign-in.md](sign-in.md)). The title and body hold the records' fields only. Never when it was sent, the actor, the commit's author, the subject (when the records can be read), or anything about the request. A record's fields are what a visitor typed for the map to show; a visitor who types their own details into a place's description has them in the pull request as in the review.
+
+#### Written once
+
+The title and the body are written when the pull request is opened, and never edited after. A pull request open already keeps its own: the server makes no call to change a title, so the ones v0.4.1 opened as `Submission <id>` keep it until a person edits the title on GitHub or the pull request is closed. This spec never kept titles in step with the suggestion, and doing so would cost a call per pull request per pass (a pass makes at most six) and overwrite a title a reviewer edited by hand.
 
 ### Opening: every open suggestion on the upstream gets one
 
@@ -189,7 +231,9 @@ The sync's own `state`, `problem` and `pending` are about git only and do not ch
 
 ### The review screens
 
-Each submission the data API returns (`GET /v0/submissions`, `GET /v0/submissions/{id}`) carries `pullRequest`, the data API's own field for it (`{ number, url, state }`, or `null` until one is known), when pull requests are on. The detail links it beside the branch ([screens/review.md](../screens/review.md)).
+Each submission the data API returns (`GET /v0/submissions`, `GET /v0/submissions/{id}`) carries `pullRequest`, the data API's own field for it (`{ number, url, state }`, or `null` until one is known), when pull requests are on. With them off it has no such field. These are the list's and the detail's reads, so `pullRequest` goes only to whoever may read the waiting list ([suggestions.md § Who may do what](suggestions.md#who-may-do-what)), and never to the static site, which has no API.
+
+The review screens learn that pull requests are on from `/syncz`'s `pullRequests` (one read per screen, which they make already for `sync`), never from a call per suggestion. The list links each suggestion's pull request, and the detail links it beside the branch; both say that merging it accepts and closing it rejects ([screens/review.md](../screens/review.md)).
 
 ## Principles
 

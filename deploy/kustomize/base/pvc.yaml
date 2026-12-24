@@ -4,9 +4,13 @@ metadata:
   name: phlask-ng-data
   labels:
     app.kubernetes.io/name: phlask-ng
-# The data clone, and with it the ONLY copy of every open suggestion and
-# every accepted change: the server commits here and never pushes. Losing this volume loses them all (specs/deployment.md § The data
-# folder). Hence a storage class that keeps the disk when the claim is deleted.
+# The data clone: the server commits every suggestion and accepted change
+# here. With sync off (the base's default) it never pushes, so this volume is
+# the ONLY copy of them, and losing it loses them all. With sync on, each is
+# pushed to the data repository as soon as it is committed, and only what has
+# not been pushed yet is lost with the volume (specs/deployment.md § The data
+# folder). Either way, a storage class that keeps the disk when the claim is
+# deleted.
 #
 # 1Gi: the sample data's clone is under 1 MB; after 3,000 invented places
 # came in through 30 accepted suggestions, with 41 more open, it measured

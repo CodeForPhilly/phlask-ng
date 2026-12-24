@@ -18,6 +18,16 @@ export const GITHUB_KNOWN_HOSTS = "server/github-known-hosts";
 /** Seconds between the sync's fetches when `PHLASK_DATA_SYNC_INTERVAL` is unset. */
 export const DEFAULT_SYNC_INTERVAL_SECONDS = 60;
 
+/**
+ * Who a suggestion's commit names as its author, by default: the app, at an
+ * address on `.invalid`, which can never be a mailbox (RFC 2606, RFC 6761),
+ * on the host the data API uses for its own no-reply addresses.
+ */
+export const DEFAULT_COMMIT_AUTHOR = {
+  name: "PHLASK map",
+  email: "phlask-map@noreply.invalid",
+} as const;
+
 /** GitHub's REST API, the default `PHLASK_DATA_GITHUB_API`. */
 export const DEFAULT_GITHUB_API = "https://api.github.com";
 
@@ -65,6 +75,12 @@ export interface DataSettings {
      */
     app: { appId: string; privateKeyFile: string } | null;
   } | null;
+  /**
+   * The author of every suggestion's commit (`PHLASK_COMMIT_AUTHOR_NAME`,
+   * `PHLASK_COMMIT_AUTHOR_EMAIL`): the app, never a person. Also the clone's
+   * `user.name` and `user.email`. See specs/behaviors/suggestions.md § Publishing.
+   */
+  commitAuthor: { name: string; email: string };
 }
 
 export class SettingsError extends Error {
@@ -154,6 +170,7 @@ export function readDataSettings(
 
   const sync = readSyncSettings(env, upstream);
   return {
+    commitAuthor: readCommitAuthor(env),
     projectRoot,
     upstream,
     ref,
@@ -337,6 +354,25 @@ function readPullRequestSettings(
         ? null
         : { appId: rawAppId, privateKeyFile: path.resolve(projectRoot, rawAppKey) },
   };
+}
+
+/** `PHLASK_COMMIT_AUTHOR_NAME` and `PHLASK_COMMIT_AUTHOR_EMAIL`, or the defaults; one line each, as git takes them. */
+function readCommitAuthor(env: Record<string, string | undefined>): DataSettings["commitAuthor"] {
+  const name = env.PHLASK_COMMIT_AUTHOR_NAME?.trim() || DEFAULT_COMMIT_AUTHOR.name;
+  const email = env.PHLASK_COMMIT_AUTHOR_EMAIL?.trim() || DEFAULT_COMMIT_AUTHOR.email;
+  // oxlint-disable-next-line no-control-regex -- control characters are what is refused
+  const unsafe = /[<>\u0000-\u001f\u007f]/u;
+  if (unsafe.test(name)) {
+    throw new SettingsError(
+      'PHLASK_COMMIT_AUTHOR_NAME holds a line break, a control character, < or >. Set it to one line of plain text, such as "PHLASK map".',
+    );
+  }
+  if (unsafe.test(email) || !/^[^\s@]+@[^\s@]+$/u.test(email)) {
+    throw new SettingsError(
+      "PHLASK_COMMIT_AUTHOR_EMAIL is not an address (local@domain, one line, no < or >). Use one no one reads, such as phlask-map@noreply.invalid.",
+    );
+  }
+  return { name, email };
 }
 
 /** `PHLASK_DATA_SYNC` and `PHLASK_DATA_SYNC_INTERVAL`, each refused when it would go unused. */

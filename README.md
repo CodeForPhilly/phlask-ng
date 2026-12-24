@@ -80,7 +80,7 @@ bun run data:sample -- ../my-phlask-data.git
 
 ## Suggesting and reviewing changes
 
-Anyone using the map can suggest a new place or an edit to a place. Nothing they send shows on the map until a maintainer accepts it. There are no accounts. The full rules are in [specs/behaviors/suggestions.md](specs/behaviors/suggestions.md).
+Anyone using the map can suggest a new place or an edit to a place. Nothing they send shows on the map until a maintainer accepts it. Suggesting needs no account, and a suggestion is anonymous even from someone signed in. The full rules are in [specs/behaviors/suggestions.md](specs/behaviors/suggestions.md).
 
 ### How suggestions work
 
@@ -122,7 +122,7 @@ One rule, in [`server/authorize.ts`](server/authorize.ts), for the dev server, `
 
 A suggestion may change places only (the resources sheet): one that touches any other sheet is refused.
 
-"On the computer" is the data API's own local check, and means all three: the connection comes from a loopback address (`127.0.0.1`, `::1`), the `Host` header is `localhost`, `127.0.0.1` or `[::1]`, and an `Origin` header, if the request has one, is that same address. So a maintainer reviews by running the app on their own computer. Anyone else who tries is refused, and the review screen says "Reviewing needs a maintainer running the app on their own computer for now." A phone on your network (`bun run dev -- --host`) can suggest but not review.
+"On the computer" is the data API's own local check, and means all three: the connection comes from a loopback address (`127.0.0.1`, `::1`), the `Host` header is `localhost`, `127.0.0.1` or `[::1]`, and an `Origin` header, if the request has one, is that same address. So a maintainer reviews in the app by running it on their own computer. Anyone else who tries is refused, and the review screen says "Reviewing needs a maintainer running the app on their own computer for now.", then where to go instead: with [pull requests](#a-pull-request-for-each-suggestion) on, merge or close the suggestion's pull request on GitHub; with only [sync](#sync-with-the-data-repository) on, merge or delete its branch in the data repository. A phone on your network (`bun run dev -- --host`) can suggest but not review.
 
 Behind a proxy on the same machine, every connection comes from a loopback address. The `Host` check still refuses requests the proxy forwards under a public name, but a deployment behind a proxy needs a rule of its own (a sign-in) before it is used.
 
@@ -157,7 +157,7 @@ allow = ['create', 'update']
 
 `mode = 'submission'` means changes go through review; `allow` lets a suggestion add a place or change one, but not delete one. The providers sheet has no such table, so it takes no writes.
 
-The real data repository ([CodeForPhilly/phlask-data](https://github.com/CodeForPhilly/phlask-data)) takes no suggestions until the same table is added to its `.gitsheets/resources.toml`, after its `[gitsheet.fields.providers]` table. Its `[gitsheet.geometry]` table, which this version of the data API ignores, can be removed in the same commit.
+A data repository takes suggestions only once its resources sheet has the same table. When it does not, the server says so when it starts, and the form says suggestions are turned off for this data.
 
 ### The API on another origin
 
@@ -404,13 +404,13 @@ The map uses [OpenFreeMap](https://openfreemap.org)'s Positron style: free, with
 ## Not built yet
 
 - Photos with a suggestion (see [What is not protected](#what-is-not-protected) for what it would take)
-- Accepting and rejecting in the app as the signed-in person (sign-in gates the waiting list only, for now; with sync on, maintainers can review in the data repository)
+- Accepting and rejecting in the app as the signed-in person (sign-in gates the waiting list only, for now; with sync on, maintainers accept or reject in the data repository, and with pull requests on, by merging or closing each suggestion's pull request)
 - The static site's "signed in as" display (the app server's own pages show it; the server's `/auth/me` is ready for the static site)
 - Waking the sync from a webhook (a pull request merged or closed on GitHub reaches the server at its next fetch)
 - Opening hours, providers and the free-form food and forage tags in the suggestion form
 - Search, and a list of places
 - Directions
-- A running deployment (the image and the base are ready; see [Deploy](#deploy)), and preview addresses for each push
+- Preview addresses for each push
 - Backups of a deployment's data volume
 - The shared regional basemap
 
@@ -420,6 +420,6 @@ The live PHLASK app keeps its data in a hosted database and does much more than 
 
 ## Status
 
-The map reads and shows the data, from the dev server, the app server or as a static site on GitHub Pages. Visitors can suggest a place or an edit, and a maintainer running the app on their own computer reviews them. Accepted changes stay in the checkout's data copy until someone pushes them, or, with sync on, the app server pushes every change at once and follows the data repository, where maintainers can review too.
+The map reads and shows the data, from the dev server, the app server or as a static site on GitHub Pages. Visitors can suggest a place or an edit, and a maintainer running the app on their own computer reviews them. Accepted changes stay in the checkout's data copy until someone pushes them, or, with sync on, the app server pushes every change at once and follows the data repository, where maintainers can review too; with pull requests on, each suggestion also gets a pull request there, which a maintainer merges to accept or closes to reject. With sign-in on, the waiting list needs a GitHub sign-in with access to the data repository. A sandbox deployment runs the app server with all of these on.
 
 Started by GrittyBot, Code for Philly's ops bot, an AI, working with Chris Alfano.

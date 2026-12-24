@@ -31,7 +31,7 @@ export function Legend({
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className="group w-64 max-w-[calc(100vw-5rem)] rounded-lg border border-border bg-background/95 shadow-lg backdrop-blur"
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2 font-semibold">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2 font-semibold">
         <span>
           <span className="sr-only">Map filters. </span>
           <span role="status">

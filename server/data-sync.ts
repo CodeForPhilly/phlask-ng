@@ -19,10 +19,12 @@
 // the server saw there.
 
 import { execFile } from "node:child_process";
-import { type LocalBackend } from "gitsheets-api";
+import { type LocalBackend, localBackend } from "gitsheets-api";
 import {
+  type ChangedRecord,
   type OpenSubmission,
   PULL_REQUESTS_OFF,
+  type PullRequestContent,
   type PullRequestStatus,
   type PullRequests,
 } from "./pull-requests.ts";
@@ -164,8 +166,13 @@ export class DataSync {
   readonly #log: (line: string) => void;
   readonly #onGit: ((args: readonly string[]) => void) | undefined;
   readonly #pullRequests: PullRequests | undefined;
-  /** The data API's backend, once wrapped: where a submission's subject is read. */
-  #backend: LocalBackend | undefined;
+  /**
+   * A reader of the clone, the sync's own, for what a suggestion's pull
+   * request says. Not the data API's backend: the first pass runs at start,
+   * before the API is mounted, and v0.4.1's pull requests opened there had
+   * nothing to read (specs/behaviors/pull-requests.md § The pull request).
+   */
+  #reader: LocalBackend | undefined;
   /** The data API's writes and the sync's local branch moves. */
   readonly #lock = new Lock();
   /** Passes run one at a time; a pass already waiting covers a new request. */
@@ -256,7 +263,6 @@ export class DataSync {
    * accept fetches first, so it lands on top of what was merged upstream.
    */
   wrap(inner: LocalBackend): LocalBackend {
-    this.#backend = inner;
     const pullRequests = this.#pullRequests;
     return {
       ...inner,
@@ -621,13 +627,9 @@ export class DataSync {
     if (pullRequests === undefined) {
       return;
     }
-    const { reject } = await pullRequests.step(await this.#openSubmissions(), async (id) => {
-      try {
-        return (await this.#backend?.lookup(id))?.subject ?? null;
-      } catch {
-        return null;
-      }
-    });
+    const { reject } = await pullRequests.step(await this.#openSubmissions(), (id) =>
+      this.#describe(id),
+    );
     if (reject.length === 0) {
       return;
     }
@@ -643,6 +645,27 @@ export class DataSync {
       }),
     );
     await this.#pushAll(problems, false);
+  }
+
+  /** What a suggestion changes, read from the clone, for its pull request; `changes: null` when it cannot be read. */
+  async #describe(id: string): Promise<PullRequestContent> {
+    this.#reader ??= localBackend({ gitDir: this.gitDir, branch: this.branch, submodule: null });
+    try {
+      const detail = await this.#reader.submission(id);
+      if (detail === null) {
+        return { changes: null, subject: null };
+      }
+      const changes: ChangedRecord[] = detail.changes.map((change) => ({
+        sheet: change.sheet,
+        path: change.path,
+        status: change.status,
+        before: change.before,
+        after: change.after,
+      }));
+      return { changes, subject: detail.subject };
+    } catch {
+      return { changes: null, subject: null };
+    }
   }
 
   /** The open suggestions (not in the data branch's history), and whether the upstream has each as here. */

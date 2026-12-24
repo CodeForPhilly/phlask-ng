@@ -21,6 +21,11 @@ data:
   # GitHub's host keys ship in the image; PHLASK_DATA_SSH_KNOWN_HOSTS points
   # elsewhere for another host.
   PHLASK_DATA_REF: "main"
+  # Who a suggestion's commit names as its author: the app, never a person
+  # (suggestions are anonymous). The defaults, at an address on .invalid that
+  # can never be a mailbox (specs/deployment.md § Settings):
+  #   PHLASK_COMMIT_AUTHOR_NAME: "PHLASK map"
+  #   PHLASK_COMMIT_AUTHOR_EMAIL: "phlask-map@noreply.invalid"
   # Sync is off: every suggestion and accepted change stays in the volume only.
   # To push each one to the upstream at once and follow it (so a suggestion can
   # be accepted by merging its branch there), set the upstream and the key as

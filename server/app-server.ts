@@ -21,12 +21,13 @@ import { createReadStream, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { type AddressInfo } from "node:net";
 import path from "node:path";
-import { isLoopbackHost, localBackend, parseHost } from "gitsheets-api";
+import { type LocalBackend, isLoopbackHost, localBackend, parseHost } from "gitsheets-api";
 import { createNodeHandler } from "gitsheets-api/node";
 import { API_PREFIX } from "../src/lib/config.ts";
 import { beforeWrite, makeAuthorize } from "./authorize.ts";
 import { branchTip } from "./data-repo.ts";
 import { type DataSync } from "./data-sync.ts";
+import { DEFAULT_COMMIT_AUTHOR } from "./settings.ts";
 import { type SignIn } from "./sign-in.ts";
 
 export const DEFAULT_PORT = 4174;
@@ -60,6 +61,33 @@ export interface AppServerOptions {
    * gated on a role. Absent: off, and the server is v0.3.0's.
    */
   signIn?: SignIn;
+  /**
+   * The author of every suggestion's commit (PHLASK_COMMIT_AUTHOR_NAME,
+   * PHLASK_COMMIT_AUTHOR_EMAIL): the app, never a person. Default
+   * `PHLASK map <phlask-map@noreply.invalid>`.
+   */
+  commitAuthor?: { name: string; email: string };
+}
+
+/**
+ * The backend, with a suggestion's commit authored by the app
+ * (specs/behaviors/suggestions.md § Publishing). Only a submission by the
+ * anonymous actor, which every suggestion is: an accept or a reject keeps
+ * the data API's author, `local-maintainer`.
+ */
+export function withSuggestionAuthor(
+  inner: LocalBackend,
+  author: { name: string; email: string },
+): LocalBackend {
+  return {
+    ...inner,
+    submit: (input, actor, id) =>
+      inner.submit(
+        actor.kind === "anonymous" ? { ...input, commit: { ...input.commit, author } } : input,
+        actor,
+        id,
+      ),
+  };
 }
 
 export interface AppServer {
@@ -170,7 +198,10 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const allowed = new Set((options.allowedHosts ?? []).map((name) => name.toLowerCase()));
   const served = (host: string | undefined) =>
     isLoopbackHost(host) || allowed.has(parseHost(host ?? "")?.name ?? "");
-  const backend = localBackend({ gitDir: options.gitDir, branch: options.branch, submodule: null });
+  const backend = withSuggestionAuthor(
+    localBackend({ gitDir: options.gitDir, branch: options.branch, submodule: null }),
+    options.commitAuthor ?? DEFAULT_COMMIT_AUTHOR,
+  );
   const api = await createNodeHandler({
     prefix: API_PREFIX,
     backend: options.sync === undefined ? backend : options.sync.wrap(backend),

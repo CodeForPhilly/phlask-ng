@@ -178,6 +178,11 @@ export async function ensureDataRepo(
   if (commit === null) {
     throw missingBranch(settings);
   }
+  // The app's own name for anything git or gitsheets would otherwise author
+  // with a made-up identity (a review check's trial merge asks for one), so
+  // nothing falls back to "Anonymous <anonymous@gitsheets.local>" with a warning.
+  await git(["config", "user.name", settings.commitAuthor.name], settings.gitDir);
+  await git(["config", "user.email", settings.commitAuthor.email], settings.gitDir);
   return {
     gitDir: settings.gitDir,
     ref: settings.ref,
