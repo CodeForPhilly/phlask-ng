@@ -18,7 +18,7 @@ import {
   PullRequests,
   REJECT_COMMENT,
   REVIEW_LINE,
-  pullRequestTitle,
+  SUMMARY_LINE,
   readTokenFile,
   redactToken,
 } from "../server/pull-requests.ts";
@@ -266,7 +266,7 @@ describe("pull requests off", () => {
 });
 
 describe("pull requests on: one for each suggestion", () => {
-  test("opens exactly one per suggestion, titled with its subject, with the specified body", async () => {
+  test("opens exactly one per suggestion, titled with what it suggests, with the specified body", async () => {
     const upstream = await newUpstream();
     const fake = newFake(upstream);
     const copy = await startCopy(upstream, fake);
@@ -284,11 +284,26 @@ describe("pull requests on: one for each suggestion", () => {
       expect(pr?.base.ref).toBe("main");
       expect(pr?.head.sha).toBe(refIn(copy.gitDir, `${PREFIX}${id}`) ?? "");
       expect(pr?.maintainer_can_modify).toBe(false);
-      const detail = details[index] as { subject: string; pullRequest: unknown };
-      expect(pr?.title).toBe(pullRequestTitle(detail.subject, id));
+      const detail = details[index] as {
+        subject: string;
+        pullRequest: unknown;
+        changes: { path: string; after: { name: string } }[];
+      };
+      const name = detail.changes[0]?.after.name ?? "";
+      // From the record, not the subject the browser wrote.
+      expect(pr?.title).toBe(`Suggest a new water source: ${name}`);
       expect(pr?.body).toBe(
         [
           `A suggestion sent through the map and taken by the phlask-ng server, submission \`${id}\`.`,
+          "",
+          SUMMARY_LINE,
+          "",
+          "```text",
+          `A new water source at ${detail.changes[0]?.path ?? ""}`,
+          "Type: Water source",
+          `Name: ${name}`,
+          "Address: 100 Example St, Philadelphia, PA 19102",
+          "```",
           "",
           `Review it on the map: ${REVIEW_BASE}/review/${id}`,
           "",
@@ -300,10 +315,10 @@ describe("pull requests on: one for each suggestion", () => {
       // The review screens read it from the data API's own field.
       expect(detail.pullRequest).toEqual({ number: pr?.number, url: pr?.html_url, state: "open" });
     }
-    // The subject's mentions, references and markup are made inert.
+    // A subject the browser wrote, mentions and markup and all, is not used when the record can be read.
     const namedTitle = fake.pullsFor(`${BRANCH}${named}`)[0]?.title ?? "";
-    expect(namedTitle).toContain("Suggest a new water fountain");
-    expect(namedTitle).not.toMatch(/[@#<>]/u);
+    expect(namedTitle).toStartWith("Suggest a new water source: Invented place");
+    expect(namedTitle).not.toMatch(/[@#<>]|someone/u);
     // The token is the bearer on every call, and the API's version is named.
     for (const call of fake.calls) {
       expect(call.authorization).toBe(`Bearer ${TOKEN}`);
@@ -423,6 +438,167 @@ describe("pull requests on: one for each suggestion", () => {
     expect(fake.pullsFor(`${BRANCH}${first}`).length).toBe(1);
     expect(fake.pullsFor(`${BRANCH}${second}`).length).toBe(1);
     expect(await copy.status()).toMatchObject({ pullRequestsPending: 0, pullRequestProblem: null });
+  });
+});
+
+/** Sends one change as a suggestion, as the map's form does; the request must answer 201. */
+async function suggestChange(copy: Copy, change: Record<string, unknown>): Promise<string> {
+  const response = await fetch(new URL("/api/v0/submissions", copy.server.url), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-phlask-form-age": "5000",
+      "idempotency-key": crypto.randomUUID(),
+    },
+    body: JSON.stringify({ changes: [{ sheet: "resources", ...change }] }),
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { submission: { id: string } }).submission.id;
+}
+
+/** A new invented place from the first sample, with `fields` set and `drop` taken out. */
+function newPlace(fields: Record<string, unknown>, drop: string[] = []): Record<string, unknown> {
+  places += 1;
+  const record: Record<string, unknown> = {
+    ...structuredClone(SAMPLE_RESOURCES[0]),
+    id: 2_000_000_000 + places,
+    ...fields,
+  };
+  for (const key of drop) {
+    delete record[key];
+  }
+  return record;
+}
+
+/** The pull request opened for a suggestion; fails the test when there is not exactly one. */
+function pullOf(fake: FakeGithub, id: string) {
+  const found = fake.pullsFor(`${BRANCH}${id}`);
+  expect(found.length).toBe(1);
+  return found[0] as (typeof found)[number];
+}
+
+/** A body's text outside its fenced code block. */
+const outsideCode = (body: string) => body.replaceAll(/(`{3,})text\n[\s\S]*?\n\1/gu, "");
+
+describe("pull requests on: what a pull request says", () => {
+  test("opened by the start pass, before the data API is mounted, it still says what is suggested", async () => {
+    // v0.4.1 titled these `Submission <id>`: the start pass had nothing to read with.
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const before = await startCopy(upstream, fake, { pullRequests: false });
+    const id = await suggestChange(before, {
+      op: "upsert",
+      record: newPlace({ resourceType: "BATHROOM", name: "Invented Hall restroom" }),
+    });
+    await before.sync.settled();
+    await before.server.stop();
+    expect(fake.pulls).toEqual([]);
+
+    // A new volume, pull requests on: its first pass runs inside startCopy, before startAppServer.
+    const after = await startCopy(upstream, fake);
+    const pr = pullOf(fake, id);
+    expect(pr.title).toBe("Suggest a new bathroom: Invented Hall restroom");
+    expect(pr.body).toContain("Name: Invented Hall restroom");
+    expect(fake.pulls.some((p) => p.title.startsWith("Submission "))).toBe(false);
+    expect(await after.status()).toMatchObject({
+      pullRequestsPending: 0,
+      pullRequestProblem: null,
+    });
+  });
+
+  test("an edit: the place's name and path, and only the fields that differ, before and after", async () => {
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const copy = await startCopy(upstream, fake);
+    const id = await suggestChange(copy, {
+      op: "patch",
+      path: "water/101",
+      patch: {
+        name: "Example Square bottle filler, east gate",
+        entryType: "RESTRICTED",
+        lastModified: "2026-12-24T10:00:00",
+      },
+    });
+    await copy.sync.settled();
+    const pr = pullOf(fake, id);
+    expect(pr.title).toBe("Suggest an edit to Example Square bottle filler, east gate (water/101)");
+    expect(pr.body).toContain(
+      [
+        "```text",
+        "A change to water/101",
+        "Name: Example Square bottle filler -> Example Square bottle filler, east gate",
+        "Who can use it: Open to everyone -> Some limits on who can use it",
+        "```",
+      ].join("\n"),
+    );
+    // What the app sets is left out; the review link and the instructions stay.
+    expect(pr.body).not.toContain("Last modified");
+    expect(pr.body).toContain(`Review it on the map: ${REVIEW_BASE}/review/${id}`);
+    expect(pr.body).toContain(REVIEW_LINE);
+  });
+
+  test("no name: the address; neither name nor address: the type and path", async () => {
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const copy = await startCopy(upstream, fake);
+    const withAddress = await suggestChange(copy, {
+      op: "upsert",
+      record: newPlace({ address: "1 Nameless Way" }, ["name"]),
+    });
+    const bare = newPlace({}, ["name", "address", "zipCode"]);
+    const withNothing = await suggestChange(copy, { op: "upsert", record: bare });
+    // The second sample has no name: an edit to it is named by its address.
+    const editNoName = await suggestChange(copy, {
+      op: "patch",
+      path: "water/102",
+      patch: { status: "NONOPERATIONAL", lastModified: "2026-12-24T10:00:00" },
+    });
+    await copy.sync.settled();
+    expect(pullOf(fake, withAddress).title).toBe("Suggest a new water source at 1 Nameless Way");
+    expect(pullOf(fake, withNothing).title).toBe(
+      `Suggest a new water source (water/${String(bare.id)})`,
+    );
+    expect(pullOf(fake, withNothing).body).toContain("Name: none\nAddress: Philadelphia, PA");
+    expect(pullOf(fake, editNoName).title).toBe("Suggest an edit to 200 Sample Ave (water/102)");
+    expect(pullOf(fake, editNoName).body).toContain(
+      "Is it working?: Open -> Closed or not working",
+    );
+  });
+
+  test("a hostile name: one inert line in the title, code in the body, nothing about the sender", async () => {
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const copy = await startCopy(upstream, fake);
+    const name = `**Bold** [link](https://evil.example) @someone #12 <img src=x>\nSecond line ${"z".repeat(500)}`;
+    const id = await suggestChange(copy, { op: "upsert", record: newPlace({ name }) });
+    await copy.sync.settled();
+    const pr = pullOf(fake, id);
+    expect(pr.title).toStartWith("Suggest a new water source: **Bold** [link](https:");
+    expect(pr.title).not.toMatch(/[@#<>\n\r]|:\/\//u);
+    expect([...pr.title].length).toBeLessThanOrEqual(100);
+    const outside = outsideCode(pr.body);
+    expect(outside).not.toMatch(/someone|evil\.example|<img|Bold/u);
+    const nameLine = pr.body.split("\n").find((line) => line.startsWith("Name: ")) ?? "";
+    expect(nameLine).toStartWith(
+      "Name: **Bold** [link](https://evil.example) @someone #12 <img src=x> Second line z",
+    );
+    expect([...nameLine].length).toBe("Name: ".length + 200);
+    expect(pr.body).not.toMatch(/Anonymous|anonymous@|noreply/u);
+  });
+
+  test("a pull request open already keeps its title: the server never edits one", async () => {
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const copy = await startCopy(upstream, fake);
+    const id = await suggest(copy);
+    await copy.sync.settled();
+    // As v0.4.1 left it.
+    const pr = pullOf(fake, id);
+    pr.title = `Submission ${id}`;
+    await copy.sync.sync();
+    await copy.sync.sync();
+    expect(pullOf(fake, id).title).toBe(`Submission ${id}`);
+    expect(fake.calls.filter((call) => call.method === "PATCH")).toEqual([]);
   });
 });
 

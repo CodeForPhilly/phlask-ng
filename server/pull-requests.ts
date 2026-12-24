@@ -12,12 +12,26 @@
 // volume heals at the next pass, and a head never gets a second one.
 //
 // Conventions follow the data API's own GitHub mirror (gitsheets-api 2.20.1,
-// dist/src/github/): the title made inert and cut to 100 characters,
+// dist/src/github/): the title made inert and cut to 100 characters
+// (pull-request-text.ts, which also says what the suggestion changes),
 // `maintainer_can_modify: false`, a 422 on open read back by head, a 422 on
 // close taken as done, same-repository heads only, rate limits read from
 // Retry-After and X-RateLimit-*, redirects never followed with the token.
 
 import { readFile } from "node:fs/promises";
+import {
+  type PullRequestContent,
+  codeBlock,
+  pullRequestTitle,
+  summaryLines,
+} from "./pull-request-text.ts";
+
+export {
+  type ChangedRecord,
+  type PullRequestContent,
+  neutralize,
+  pullRequestTitle,
+} from "./pull-request-text.ts";
 
 /** Each call is stopped after this long. */
 export const CALL_TIMEOUT_MS = 20_000;
@@ -30,8 +44,6 @@ export const REJECT_COMMENT =
   "Rejected in the phlask-ng review on the server. The suggestion's branch is deleted.";
 /** The line that tells a reviewer on GitHub what to do. */
 export const REVIEW_LINE = "Merge with a merge commit to accept. Close without merging to reject.";
-
-const TITLE_MAX = 100;
 
 /** The plain-language problems /syncz reports (specs/behaviors/pull-requests.md § Failures). */
 export type PullRequestProblem =
@@ -146,39 +158,27 @@ export function redactToken(text: string, token: string | null): string {
   return out;
 }
 
-/** What GitHub would act on in text, made inert (gitsheets-api, github/text.js, `neutralize`). */
-export function neutralize(text: string): string {
-  return (
-    text
-      // oxlint-disable-next-line no-control-regex -- control characters are what is removed
-      .replaceAll(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ")
-      .replaceAll("@", "\uff20")
-      .replaceAll("#", "\uff03")
-      .replaceAll("<", "\u2039")
-      .replaceAll(">", "\u203a")
-      .replaceAll("://", ":\u2215\u2215")
-      .replaceAll(/\b(GH)-(?=\d)/giu, "$1\u2011")
-  );
-}
+/** The line that introduces the body's summary. */
+export const SUMMARY_LINE = "What it changes, as the visitor wrote it:";
 
-/** The pull request's title: the submission's subject, inert, one line, at most 100 characters. */
-export function pullRequestTitle(subject: string | null, id: string): string {
-  const one = neutralize(subject ?? "")
-    .replaceAll(/\s+/gu, " ")
-    .trim();
-  if (one === "") {
-    return `Submission ${id}`;
-  }
-  const chars = [...one];
-  return chars.length > TITLE_MAX ? `${chars.slice(0, TITLE_MAX - 1).join("")}…` : one;
-}
-
-/** The pull request's body: made here, never from the visitor's words. */
-export function pullRequestBody(id: string, reviewBaseUrl: string | null): string {
+/**
+ * The pull request's body: made here, with what the suggestion changes as a
+ * code block (the visitor's words are never markdown), and nothing about who
+ * sent it.
+ */
+export function pullRequestBody(
+  id: string,
+  reviewBaseUrl: string | null,
+  content: PullRequestContent = { changes: null, subject: null },
+): string {
   const lines = [
     `A suggestion sent through the map and taken by the phlask-ng server, submission \`${id}\`.`,
     "",
   ];
+  const summary = summaryLines(content);
+  if (summary.length > 0) {
+    lines.push(SUMMARY_LINE, "", codeBlock(summary), "");
+  }
   if (reviewBaseUrl !== null) {
     lines.push(`Review it on the map: ${reviewBaseUrl}/review/${id}`, "");
   }
@@ -341,7 +341,7 @@ export class PullRequests {
    */
   async step(
     subs: readonly OpenSubmission[],
-    subject: (id: string) => Promise<string | null>,
+    describe: (id: string) => Promise<PullRequestContent>,
   ): Promise<{ reject: OpenSubmission[] }> {
     const reject: OpenSubmission[] = [];
     const problems: PullRequestProblem[] = [];
@@ -371,7 +371,7 @@ export class PullRequests {
         return { reject };
       }
       this.#lastToken = token;
-      await this.#calls(token, subs, subject, reject, problems);
+      await this.#calls(token, subs, describe, reject, problems);
     } finally {
       // A suggestion rejected in this pass is deleted next, so it waits for nothing.
       this.#pending =
@@ -388,7 +388,7 @@ export class PullRequests {
   async #calls(
     token: string,
     subs: readonly OpenSubmission[],
-    subject: (id: string) => Promise<string | null>,
+    describe: (id: string) => Promise<PullRequestContent>,
     reject: OpenSubmission[],
     problems: PullRequestProblem[],
   ): Promise<void> {
@@ -485,7 +485,7 @@ export class PullRequests {
     for (const sub of candidates) {
       try {
         // oxlint-disable-next-line no-await-in-loop -- one call at a time, within the budget
-        await this.#ensure(call, sub, subject, reject);
+        await this.#ensure(call, sub, describe, reject);
       } catch (error) {
         if (fail(`open the pull request of suggestion ${sub.id}`, error)) {
           return;
@@ -498,7 +498,7 @@ export class PullRequests {
   async #ensure(
     call: (method: string, path: string, body?: unknown) => Promise<unknown>,
     sub: OpenSubmission,
-    subject: (id: string) => Promise<string | null>,
+    describe: (id: string) => Promise<PullRequestContent>,
     reject: OpenSubmission[],
   ): Promise<void> {
     const mine = await this.#byHead(call, sub.id);
@@ -524,9 +524,10 @@ export class PullRequests {
     }
     let created: GithubPull | null = null;
     try {
+      const content = await describe(sub.id);
       const answer = await call("POST", `${this.#repoPath()}/pulls`, {
-        title: pullRequestTitle(await subject(sub.id), sub.id),
-        body: pullRequestBody(sub.id, this.#reviewBaseUrl),
+        title: pullRequestTitle(content, sub.id),
+        body: pullRequestBody(sub.id, this.#reviewBaseUrl, content),
         head: this.branchName(sub.id),
         base: this.branch,
         maintainer_can_modify: false,
