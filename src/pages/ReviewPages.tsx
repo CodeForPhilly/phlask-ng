@@ -10,44 +10,46 @@ import { PinMap } from "@/components/PinMap.tsx";
 import { type Resource } from "@/lib/contracts.gen.ts";
 import { loginHref, useSignIn } from "@/lib/account.ts";
 import { fieldLabel } from "@/lib/labels.ts";
-import { fieldRows, pointOf } from "@/lib/review.ts";
+import {
+  ACCEPT_THIS_BY_PULL_REQUEST,
+  ACCEPT_THIS_IN_REPOSITORY,
+  REVIEW_NEEDS_LOCAL,
+  acceptingNote,
+  fieldRows,
+  pointOf,
+} from "@/lib/review.ts";
 import { issueKey } from "@/lib/suggestion.ts";
 import {
   GitsheetsApiError,
+  NO_SERVER_SYNC,
+  type ServerSync,
   type SignInState,
   acceptSubmission,
   listSubmissions,
   loadSubmission,
   rejectSubmission,
-  serverSyncs,
+  serverSync,
 } from "@/lib/writes.ts";
 import { cn } from "@/lib/utils.ts";
 
-/** What the server says when someone not at its computer tries to accept or reject. */
-export const REVIEW_NEEDS_LOCAL =
-  "Reviewing needs a maintainer running the app on their own computer for now. This server only lets someone on the computer it runs on accept or reject suggestions.";
-
-/** With sync on, said after the note on the list (specs/screens/review.md). */
-export const ACCEPT_IN_REPOSITORY =
-  "A maintainer can also accept one by merging its branch in the data repository, or reject it by deleting the branch.";
-
-/** With sync on, said after a refusal to accept or reject. */
-export const ACCEPT_THIS_IN_REPOSITORY =
-  "You can also accept this suggestion by merging its branch in the data repository, or reject it by deleting the branch.";
-
-/** Whether the server syncs with the data repository; `false` until it says so. */
-function useServerSyncs(): boolean {
-  const [syncs, setSyncs] = useState(false);
+/** Whether the server syncs, and opens pull requests; neither until `/syncz` says so. One read per screen. */
+function useServerSync(): ServerSync {
+  const [mode, setMode] = useState<ServerSync>(NO_SERVER_SYNC);
   useEffect(() => {
     const controller = new AbortController();
-    void serverSyncs(controller.signal).then((on) => {
+    void serverSync(controller.signal).then((answer) => {
       if (!controller.signal.aborted) {
-        setSyncs(on);
+        setMode(answer);
       }
     });
     return () => controller.abort();
   }, []);
-  return syncs;
+  return mode;
+}
+
+/** A pull request's address, when it is one the page may link to. */
+function pullRequestUrl(link: { url: string } | null | undefined): string | null {
+  return link && link.url.startsWith("https://") ? link.url : null;
 }
 
 /** With sign-in on, said to a signed-out person instead of the list (specs/screens/review.md § Signing in). */
@@ -164,12 +166,6 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
-const MAINTAINERS_NOTE =
-  "Anyone can read these. Only a maintainer running the app on their own computer can accept or reject them, for now.";
-/** With sign-in on, the list is not open to anyone: the first sentence goes. */
-const MAINTAINERS_NOTE_SIGNED_IN =
-  "Only a maintainer running the app on their own computer can accept or reject them, for now.";
-
 /** The prompt's sign-in state when the load was refused for want of a sign-in, with sign-in on; else `null`. */
 function needsSignIn(state: Load<unknown>, me: SignInState | null): SignInState | null {
   return me !== null && !me.signedIn && state.status === "error" && state.httpStatus === 401
@@ -179,7 +175,7 @@ function needsSignIn(state: Load<unknown>, me: SignInState | null): SignInState 
 
 export function ReviewListPage() {
   const [state, retry] = useLoad<SubmissionsBody>(listSubmissions);
-  const syncs = useServerSyncs();
+  const mode = useServerSync();
   const me = useSignIn();
   const prompt = needsSignIn(state, me);
   return (
@@ -194,8 +190,7 @@ export function ReviewListPage() {
       {prompt && <SignInPrompt me={prompt} returnTo="/review" />}
       {!prompt && (
         <p className="mt-1 text-sm text-muted-foreground" data-review-note>
-          {me === null ? MAINTAINERS_NOTE : MAINTAINERS_NOTE_SIGNED_IN}
-          {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
+          {acceptingNote(me !== null, mode)}
         </p>
       )}
       {state.status === "loading" && (
@@ -214,20 +209,34 @@ export function ReviewListPage() {
             className="mt-4 divide-y divide-border rounded-lg border border-border"
             data-review-list
           >
-            {state.value.submissions.map((submission) => (
-              <li key={submission.id}>
-                <Link
-                  to={`/review/${submission.id}`}
-                  className="flex min-h-11 flex-col px-4 py-3 hover:bg-muted"
-                  data-submission-id={submission.id}
-                >
-                  <span className="font-medium">{submission.subject}</span>
-                  <span className="text-sm text-muted-foreground">
-                    Sent {when(submission.created)} · number {submission.id}
-                  </span>
-                </Link>
-              </li>
-            ))}
+            {state.value.submissions.map((submission) => {
+              const pullRequest = mode.pullRequests ? pullRequestUrl(submission.pullRequest) : null;
+              return (
+                <li key={submission.id} className="flex flex-wrap items-stretch">
+                  <Link
+                    to={`/review/${submission.id}`}
+                    className="flex min-h-11 min-w-0 flex-1 flex-col px-4 py-3 break-words hover:bg-muted"
+                    data-submission-id={submission.id}
+                  >
+                    <span className="font-medium">{submission.subject}</span>
+                    <span className="text-sm text-muted-foreground">
+                      Sent {when(submission.created)} · number {submission.id}
+                    </span>
+                  </Link>
+                  {pullRequest && submission.pullRequest && (
+                    // Beside the row's link, never inside it: a link in a link is not valid HTML.
+                    <a
+                      href={pullRequest}
+                      rel="noreferrer"
+                      className="flex min-h-11 items-center px-4 text-sm underline hover:bg-muted"
+                      data-review-row-pull-request={submission.id}
+                    >
+                      Pull request #{submission.pullRequest.number}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ))}
     </Shell>
@@ -336,11 +345,15 @@ function CheckSummary({ check }: { check: Detail["check"] }) {
   );
 }
 
-function decisionFailure(error: unknown, syncs: boolean): string {
+function decisionFailure(error: unknown, mode: ServerSync): string {
   if (error instanceof GitsheetsApiError) {
     switch (error.code) {
       case "not_authorized":
-        return syncs ? `${REVIEW_NEEDS_LOCAL} ${ACCEPT_THIS_IN_REPOSITORY}` : REVIEW_NEEDS_LOCAL;
+        return mode.pullRequests
+          ? `${REVIEW_NEEDS_LOCAL} ${ACCEPT_THIS_BY_PULL_REQUEST}`
+          : mode.sync
+            ? `${REVIEW_NEEDS_LOCAL} ${ACCEPT_THIS_IN_REPOSITORY}`
+            : REVIEW_NEEDS_LOCAL;
       case "merge_conflict":
         return "Another change to the same fields was accepted since this suggestion was made, so it cannot be accepted. Reject it.";
       case "validation_failed":
@@ -365,8 +378,10 @@ export function ReviewDetailPage() {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  /** The last refusal was a 403: with pull requests on, the pull request is where to go. */
+  const [refused, setRefused] = useState(false);
   const [decided, setDecided] = useState<Decided | null>(null);
-  const syncs = useServerSyncs();
+  const mode = useServerSync();
   const me = useSignIn();
 
   async function decide(event: FormEvent, action: "accept" | "reject") {
@@ -379,6 +394,7 @@ export function ReviewDetailPage() {
     }
     setBusy(true);
     setFailure(null);
+    setRefused(false);
     try {
       if (action === "accept") {
         await acceptSubmission(id, message);
@@ -388,8 +404,10 @@ export function ReviewDetailPage() {
         setDecided({ status: "rejected" });
       }
     } catch (error) {
-      setFailure(decisionFailure(error, syncs));
-      if (!(error instanceof GitsheetsApiError && error.code === "not_authorized")) {
+      setFailure(decisionFailure(error, mode));
+      const notAuthorized = error instanceof GitsheetsApiError && error.code === "not_authorized";
+      setRefused(notAuthorized);
+      if (!notAuthorized) {
         retry();
       }
     } finally {
@@ -444,26 +462,22 @@ export function ReviewDetailPage() {
   }
 
   const detail = state.value;
+  const pullRequest = pullRequestUrl(detail.pullRequest);
   return (
     <Shell title={detail.subject} back={back}>
       <p className="mt-1 text-sm text-muted-foreground">
         Sent {when(detail.created)} · number <code>{detail.id}</code>
-        {syncs && (
+        {mode.sync && (
           <>
             {" "}
             · branch <code data-review-branch>{detail.ref.replace(/^refs\/heads\//u, "")}</code>
           </>
         )}
-        {detail.pullRequest && detail.pullRequest.url.startsWith("https://") && (
+        {pullRequest && detail.pullRequest && (
           <>
             {" "}
             ·{" "}
-            <a
-              href={detail.pullRequest.url}
-              className="underline"
-              rel="noreferrer"
-              data-review-pull-request
-            >
+            <a href={pullRequest} className="underline" rel="noreferrer" data-review-pull-request>
               pull request #{detail.pullRequest.number}
             </a>
           </>
@@ -481,12 +495,24 @@ export function ReviewDetailPage() {
           data-review-failure
         >
           {failure}
+          {refused && mode.pullRequests && pullRequest && detail.pullRequest && (
+            <>
+              {" "}
+              <a
+                href={pullRequest}
+                rel="noreferrer"
+                className="underline"
+                data-review-failure-pull-request
+              >
+                Open pull request #{detail.pullRequest.number} on GitHub
+              </a>
+            </>
+          )}
         </p>
       )}
 
-      <p className="mt-4 text-sm text-muted-foreground">
-        {me === null ? MAINTAINERS_NOTE : MAINTAINERS_NOTE_SIGNED_IN}
-        {syncs && ` ${ACCEPT_IN_REPOSITORY}`}
+      <p className="mt-4 text-sm text-muted-foreground" data-review-note>
+        {acceptingNote(me !== null, mode)}
       </p>
       <div className="mt-2 grid gap-4 sm:grid-cols-2">
         <form onSubmit={(event) => decide(event, "accept")} className="space-y-2">

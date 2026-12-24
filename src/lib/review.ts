@@ -5,6 +5,7 @@
 import { type Hours, type ResourceType } from "./contracts.gen.ts";
 import { fieldLabel, formatHours, labelFor, optionLabels } from "./labels.ts";
 import { formFields } from "./suggestion.ts";
+import { type ServerSync } from "./writes.ts";
 
 export interface FieldRow {
   /** The field's path with dots: `water.dispenserType`. */
@@ -119,4 +120,42 @@ export function pointOf(record: AnyRecord): [number, number] | null {
   const lat = (record as Record<string, unknown> | null)?.latitude;
   const lng = (record as Record<string, unknown> | null)?.longitude;
   return typeof lat === "number" && typeof lng === "number" ? [lng, lat] : null;
+}
+
+// What the review screens say about accepting (specs/screens/review.md §
+// How accepting works), here so tests can read the very words.
+
+/** What the server says when someone not at its computer tries to accept or reject. */
+export const REVIEW_NEEDS_LOCAL =
+  "Reviewing needs a maintainer running the app on their own computer for now. This server only lets someone on the computer it runs on accept or reject suggestions.";
+
+/** With sync on, said after the note on the list (specs/screens/review.md). */
+export const ACCEPT_IN_REPOSITORY =
+  "A maintainer can also accept one by merging its branch in the data repository, or reject it by deleting the branch.";
+
+/** With sync on and pull requests off, said after a refusal to accept or reject. */
+export const ACCEPT_THIS_IN_REPOSITORY =
+  "You can also accept this suggestion by merging its branch in the data repository, or reject it by deleting the branch.";
+
+/** With pull requests on, the line on how accepting works (specs/screens/review.md § How accepting works). */
+export const ACCEPT_BY_PULL_REQUEST =
+  "Each suggestion has a pull request in the data repository on GitHub. Merging it with a merge commit accepts the suggestion; closing it rejects the suggestion. The Accept and Reject buttons here work only for a maintainer running the app on the server's own computer.";
+
+/** With pull requests on, said after a refusal to accept or reject. */
+export const ACCEPT_THIS_BY_PULL_REQUEST =
+  "To accept this suggestion, merge its pull request on GitHub with a merge commit. To reject it, close the pull request.";
+
+/** With sign-in off, the line starts with this. */
+const ANYONE_CAN_READ = "Anyone can read these.";
+const MAINTAINERS_NOTE =
+  "Only a maintainer running the app on their own computer can accept or reject them, for now.";
+
+/** The line on how suggestions are accepted, by the server's mode (specs/screens/review.md § How accepting works). */
+export function acceptingNote(signInOn: boolean, mode: ServerSync): string {
+  const how = mode.pullRequests
+    ? ACCEPT_BY_PULL_REQUEST
+    : mode.sync
+      ? `${MAINTAINERS_NOTE} ${ACCEPT_IN_REPOSITORY}`
+      : MAINTAINERS_NOTE;
+  return signInOn ? how : `${ANYONE_CAN_READ} ${how}`;
 }
