@@ -9,9 +9,11 @@ The first features (the map, the data copy, the static demo) were built before t
 | [behaviors/suggestions.md](behaviors/suggestions.md) | Suggesting a place or a correction, reviewing it, who may do what, the data's policy, spam, the static site |
 | [behaviors/sync.md](behaviors/sync.md) | Pushing every write to the data's upstream and following it (`PHLASK_DATA_SYNC`): what is pushed, accepting in the data repository, divergence, failures, `/syncz` |
 | [behaviors/pull-requests.md](behaviors/pull-requests.md) | A pull request on GitHub for each suggestion (`PHLASK_DATA_PULL_REQUESTS`): opening, closing on GitHub as a reject, closing after a reject on the server, the token, failures |
+| [behaviors/pending.md](behaviors/pending.md) | Suggestions waiting, on the map: who sees them, the one route for the whole map, its cache rule, freshness |
 | [behaviors/sign-in.md](behaviors/sign-in.md) | Signing in with GitHub to see the waiting list (`PHLASK_AUTH_PROVIDERS`), sessions, roles, `/auth/me`, and the GitHub App that also opens the pull requests |
 | [screens/suggest.md](screens/suggest.md) | The suggestion form on the map |
 | [screens/review.md](screens/review.md) | The review screens for maintainers |
+| [screens/pending.md](screens/pending.md) | The map's marks, the Pending suggestions filter, suggested new places, and the diffs in a place's panel |
 | [screens/phone.md](screens/phone.md) | Every screen at phone size: no sideways scroll, nothing overlapping, 44-pixel tap targets, no text cut off |
 | [screens/account.md](screens/account.md) | Who is signed in, at the end of every screen's header: the avatar and name, Sign in and Sign out |
 | [deployment.md](deployment.md) | The app server as a container image and a Kubernetes base: settings, the data volume, health, what a cluster does not protect |

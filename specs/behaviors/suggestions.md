@@ -10,6 +10,7 @@ The data API is the authority on what a valid record is. The app checks the same
 
 - The map page: the "Suggest a place" button, and "Suggest an edit" in a place's details ([screens/suggest.md](../screens/suggest.md)).
 - The review screens at `/review` and `/review/<id>` ([screens/review.md](../screens/review.md)).
+- The suggestions waiting, shown on the map to those who may read the waiting list ([pending.md](pending.md), [screens/pending.md](../screens/pending.md)).
 - The servers that mount the data API: the dev server (`bun run dev`), `vite preview`, and the app server (`bun run start`).
 - The static site, which has none of it.
 
