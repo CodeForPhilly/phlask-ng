@@ -506,6 +506,46 @@ describe("pull requests on: what a pull request says", () => {
     });
   });
 
+  test("opened a day late, after a restart on the same volume: the same title and body as one opened at once", async () => {
+    // As on the sandbox: the suggestion waited while pull requests could not be
+    // opened, and got its pull request on a later pass, after a restart.
+    const edit = {
+      op: "patch",
+      path: "water/101",
+      patch: {
+        name: "Example Square bottle filler, east gate",
+        lastModified: "2026-12-24T10:00:00",
+      },
+    };
+    const upstream = await newUpstream();
+    const fake = newFake(upstream);
+    const dataDir = path.join(scratch, `late-${crypto.randomUUID()}`);
+    const waiting = await startCopy(upstream, fake, {
+      dataDir,
+      token: () => Promise.reject(new Error("no token yet")),
+    });
+    const late = await suggestChange(waiting, edit);
+    await waiting.sync.settled();
+    expect(fake.pulls).toEqual([]);
+    await waiting.server.stop();
+    // A new process on the same volume: nothing in memory from the submit.
+    await startCopy(upstream, fake, { dataDir });
+    const opened = pullOf(fake, late);
+
+    const otherUpstream = await newUpstream();
+    const otherFake = newFake(otherUpstream);
+    const atOnce = await startCopy(otherUpstream, otherFake);
+    const prompt = await suggestChange(atOnce, edit);
+    await atOnce.sync.settled();
+    const direct = pullOf(otherFake, prompt);
+
+    expect(opened.title).toBe(
+      "Suggest an edit to Example Square bottle filler, east gate (water/101)",
+    );
+    expect(opened.title).toBe(direct.title);
+    expect(opened.body.replaceAll(late, "<id>")).toBe(direct.body.replaceAll(prompt, "<id>"));
+  });
+
   test("an edit: the place's name and path, and only the fields that differ, before and after", async () => {
     const upstream = await newUpstream();
     const fake = newFake(upstream);
