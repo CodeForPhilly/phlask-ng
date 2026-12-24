@@ -30,7 +30,14 @@ export interface MapFeatures {
   features: {
     type: "Feature";
     geometry: { type: "Point"; coordinates: [number, number] };
-    properties: { path: string; resourceType: string };
+    properties: {
+      path: string;
+      resourceType: string;
+      /** A place with suggestions waiting: ringed (specs/screens/pending.md § The mark). */
+      pending?: boolean;
+      /** `suggested`: a suggested new place, drawn as its own kind of pin. */
+      kind?: "place" | "suggested";
+    };
   }[];
 }
 
@@ -52,6 +59,8 @@ interface Props {
   onCenter?: (lngLat: LngLat) => void;
   /** Space a panel covers, in pixels, so the middle is the middle of what shows. */
   padding?: Partial<PaddingOptions>;
+  /** Said after the map's own label: what the rings and the plus pins mean, when they show. */
+  note?: string;
 }
 
 const SOURCE = "places";
@@ -60,6 +69,12 @@ const CLUSTER_COUNT = "place-cluster-count";
 const POINTS = "place-points";
 const POINT_LETTERS = "place-letters";
 const SELECTED = "place-selected";
+const PENDING_RING = "place-pending-ring";
+const SUGGESTED = "place-suggested";
+const SUGGESTED_PLUS = "place-suggested-plus";
+
+const IS_SUGGESTED = ["==", ["get", "kind"], "suggested"] as unknown as ExpressionSpecification;
+const NOT_SUGGESTED = ["!=", ["get", "kind"], "suggested"] as unknown as ExpressionSpecification;
 
 const typeMatch = (pick: (style: (typeof typeStyles)[keyof typeof typeStyles]) => string) =>
   [
@@ -118,11 +133,33 @@ function addLayers(map: MapLibreMap, features: MapFeatures) {
       "circle-stroke-width": 3,
     },
   });
+  // A dark ring outside the white edge: a shape, not a colour.
+  map.addLayer({
+    id: PENDING_RING,
+    type: "circle",
+    source: SOURCE,
+    filter: [
+      "all",
+      ["!", ["has", "point_count"]],
+      NOT_SUGGESTED,
+      ["==", ["get", "pending"], true],
+    ] as unknown as ExpressionSpecification,
+    paint: {
+      "circle-radius": 16,
+      "circle-color": "rgba(0, 0, 0, 0)",
+      "circle-stroke-color": "#111827",
+      "circle-stroke-width": 3,
+    },
+  });
   map.addLayer({
     id: POINTS,
     type: "circle",
     source: SOURCE,
-    filter: ["!", ["has", "point_count"]],
+    filter: [
+      "all",
+      ["!", ["has", "point_count"]],
+      NOT_SUGGESTED,
+    ] as unknown as ExpressionSpecification,
     paint: {
       "circle-color": typeMatch((style) => style.color),
       "circle-radius": 11,
@@ -130,11 +167,50 @@ function addLayers(map: MapLibreMap, features: MapFeatures) {
       "circle-stroke-width": 2,
     },
   });
+  // A suggested new place: a white disc, a thick edge in the type's colour, and a plus.
+  map.addLayer({
+    id: SUGGESTED,
+    type: "circle",
+    source: SOURCE,
+    filter: [
+      "all",
+      ["!", ["has", "point_count"]],
+      IS_SUGGESTED,
+    ] as unknown as ExpressionSpecification,
+    paint: {
+      "circle-color": "#ffffff",
+      "circle-radius": 11,
+      "circle-stroke-color": typeMatch((style) => style.color),
+      "circle-stroke-width": 4,
+    },
+  });
+  map.addLayer({
+    id: SUGGESTED_PLUS,
+    type: "symbol",
+    source: SOURCE,
+    filter: [
+      "all",
+      ["!", ["has", "point_count"]],
+      IS_SUGGESTED,
+    ] as unknown as ExpressionSpecification,
+    layout: {
+      "text-field": "+",
+      "text-font": LABEL_FONT,
+      "text-size": 16,
+      "text-allow-overlap": true,
+      "text-ignore-placement": true,
+    },
+    paint: { "text-color": typeMatch((style) => style.color) },
+  });
   map.addLayer({
     id: POINT_LETTERS,
     type: "symbol",
     source: SOURCE,
-    filter: ["!", ["has", "point_count"]],
+    filter: [
+      "all",
+      ["!", ["has", "point_count"]],
+      NOT_SUGGESTED,
+    ] as unknown as ExpressionSpecification,
     layout: {
       "text-field": typeMatch((style) => style.letter),
       "text-font": LABEL_FONT,
@@ -153,7 +229,7 @@ function addLayers(map: MapLibreMap, features: MapFeatures) {
 function renderedPlaces(map: MapLibreMap): number {
   const seen = new Set<string>();
   let total = 0;
-  for (const feature of map.queryRenderedFeatures({ layers: [CLUSTERS, POINTS] })) {
+  for (const feature of map.queryRenderedFeatures({ layers: [CLUSTERS, POINTS, SUGGESTED] })) {
     const props = feature.properties;
     const key = props.cluster_id === undefined ? `p:${props.path}` : `c:${props.cluster_id}`;
     if (!seen.has(key)) {
@@ -172,6 +248,7 @@ export function ResourceMap({
   pin,
   onCenter,
   padding,
+  note,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -242,13 +319,15 @@ export function ResourceMap({
         const zoom = await source.getClusterExpansionZoom(feature.properties.cluster_id as number);
         map.easeTo({ center: feature.geometry.coordinates as [number, number], zoom });
       });
-      map.on("click", POINTS, (event: MapLayerMouseEvent) => {
-        const path = event.features?.[0]?.properties.path;
-        if (!onPickRef.current && typeof path === "string") {
-          onSelectRef.current(path);
-        }
-      });
-      for (const layer of [CLUSTERS, POINTS]) {
+      for (const layer of [POINTS, SUGGESTED]) {
+        map.on("click", layer, (event: MapLayerMouseEvent) => {
+          const path = event.features?.[0]?.properties.path;
+          if (!onPickRef.current && typeof path === "string") {
+            onSelectRef.current(path);
+          }
+        });
+      }
+      for (const layer of [CLUSTERS, POINTS, SUGGESTED]) {
         map.on("mouseenter", layer, () => {
           map.getCanvas().style.cursor = onPickRef.current ? "crosshair" : "pointer";
         });
@@ -355,10 +434,17 @@ export function ResourceMap({
       aria-label={
         picking
           ? "Map. Choose a spot to put the suggested place's pin there."
-          : "Map of places. Choose a point to see its details."
+          : `Map of places. Choose a point to see its details.${note ? ` ${note}` : ""}`
       }
       data-map-ready={ready ? "true" : "false"}
       data-picking={picking ? "true" : "false"}
+      // What the map is given, for tests: how many pins, how many ringed, which suggested.
+      data-feature-count={features.features.length}
+      data-ringed-count={features.features.filter((f) => f.properties.pending).length}
+      data-suggested-paths={features.features
+        .filter((f) => f.properties.kind === "suggested")
+        .map((f) => f.properties.path)
+        .join(" ")}
     />
   );
 }

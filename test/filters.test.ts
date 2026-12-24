@@ -52,7 +52,11 @@ describe("URL state", () => {
 
   test("round-trips and keeps other parameters", () => {
     const params = new URLSearchParams("place=water%2F101&zoom=3");
-    const filters = { types: new Set(["WATER", "FORAGE"] as const), showClosed: true };
+    const filters = {
+      types: new Set(["WATER", "FORAGE"] as const),
+      showClosed: true,
+      pending: false,
+    };
     const written = writeFilters(params, filters);
     expect(written.get("hide")).toBe("BATHROOM,FOOD");
     expect(written.get("closed")).toBe("1");
@@ -68,9 +72,19 @@ describe("URL state", () => {
   });
 
   test("ignores unknown or odd values", () => {
-    expect(readFilters(new URLSearchParams("hide=food, NOPE,,&closed=yes"))).toEqual({
+    expect(readFilters(new URLSearchParams("hide=food, NOPE,,&closed=yes&pending=yes"))).toEqual({
       types: new Set(["BATHROOM", "FORAGE", "WATER"]),
       showClosed: false,
+      pending: false,
     });
+  });
+
+  test("pending=1 keeps only places with suggestions waiting, and round-trips", () => {
+    const filters = readFilters(new URLSearchParams("pending=1&hide=FOOD"));
+    expect(filters.pending).toBe(true);
+    expect(writeFilters(new URLSearchParams(), filters).get("pending")).toBe("1");
+    expect(writeFilters(new URLSearchParams("pending=1"), DEFAULT_FILTERS).has("pending")).toBe(
+      false,
+    );
   });
 });

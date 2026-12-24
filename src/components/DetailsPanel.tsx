@@ -26,6 +26,8 @@ interface Props {
   onClose: () => void;
   /** Opens the suggestion form for this place; absent where suggestions are not taken (the static site). */
   onSuggestEdit?: () => void;
+  /** After the details: the place's suggestions waiting, for those who see them (specs/screens/pending.md). */
+  children?: ReactNode;
 }
 
 function Row({ term, children }: { term: string; children: ReactNode }) {
@@ -134,7 +136,7 @@ function TypeDetails({ place }: { place: Place }) {
   return <>{rows}</>;
 }
 
-export function DetailsPanel({ place, providers, onClose, onSuggestEdit }: Props) {
+export function DetailsPanel({ place, providers, onClose, onSuggestEdit, children }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const { resource } = place;
   const name = displayName(resource);
@@ -222,6 +224,7 @@ export function DetailsPanel({ place, providers, onClose, onSuggestEdit }: Props
           <code className="text-sm">{place.path}</code>
         </Row>
       </dl>
+      {children}
       {onSuggestEdit && (
         <div className="border-t border-border px-4 py-3">
           <button

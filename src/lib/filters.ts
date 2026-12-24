@@ -1,6 +1,7 @@
 // Which places the map shows. The state lives in the URL, so a view can be
 // shared: `?hide=FOOD,FORAGE` hides types, `?closed=1` adds closed places,
-// `?place=water/1176` opens one place.
+// `?pending=1` keeps only places with suggestions waiting (for those who may
+// see them: specs/screens/pending.md), `?place=water/1176` opens one place.
 
 import { type Resource, type ResourceType, resourceTypeValues } from "./contracts.gen.ts";
 
@@ -9,12 +10,19 @@ export interface Filters {
   types: ReadonlySet<ResourceType>;
   /** Also show places marked closed or not working. */
   showClosed: boolean;
+  /** Only places with suggestions waiting, and suggested new places; honoured only for those who see them. */
+  pending?: boolean;
 }
 
-export const DEFAULT_FILTERS: Filters = { types: new Set(resourceTypeValues), showClosed: false };
+export const DEFAULT_FILTERS: Filters = {
+  types: new Set(resourceTypeValues),
+  showClosed: false,
+  pending: false,
+};
 
 const HIDE = "hide";
 const CLOSED = "closed";
+const PENDING = "pending";
 export const PLACE = "place";
 
 function isResourceType(value: string): value is ResourceType {
@@ -31,6 +39,7 @@ export function readFilters(params: URLSearchParams): Filters {
   return {
     types: new Set(resourceTypeValues.filter((type) => !hidden.has(type))),
     showClosed: params.get(CLOSED) === "1",
+    pending: params.get(PENDING) === "1",
   };
 }
 
@@ -47,6 +56,11 @@ export function writeFilters(params: URLSearchParams, filters: Filters): URLSear
     next.set(CLOSED, "1");
   } else {
     next.delete(CLOSED);
+  }
+  if (filters.pending) {
+    next.set(PENDING, "1");
+  } else {
+    next.delete(PENDING);
   }
   return next;
 }

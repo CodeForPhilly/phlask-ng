@@ -7,7 +7,8 @@ import { type LngLat, type MapFeatures, ResourceMap } from "@/components/Resourc
 import { StaticNote } from "@/components/StaticNote.tsx";
 import { type ResourceType } from "@/lib/contracts.gen.ts";
 import { loadMapData } from "@/lib/data.ts";
-import { type MapData } from "@/lib/places.ts";
+import { type PendingIndex, type PendingList } from "@/lib/pending.ts";
+import { type MapData, type Place } from "@/lib/places.ts";
 import {
   PLACE,
   countByType,
@@ -38,6 +39,69 @@ const AccountControl =
     : lazy(async () => ({
         default: (await import("@/components/Account.tsx")).AccountControl,
       }));
+
+// Suggestions waiting (specs/screens/pending.md), on the app server's build
+// only, and shown only when the server answers: the static build has none of
+// it and makes no request, by the same constant.
+const loadPendingLib =
+  import.meta.env.VITE_DATA_MODE === "static" ? null : () => import("@/lib/pending.ts");
+const PendingSection =
+  import.meta.env.VITE_DATA_MODE === "static"
+    ? null
+    : lazy(async () => ({
+        default: (await import("@/components/Pending.tsx")).PendingSection,
+      }));
+const PendingFilter =
+  import.meta.env.VITE_DATA_MODE === "static"
+    ? null
+    : lazy(async () => ({
+        default: (await import("@/components/Pending.tsx")).PendingFilter,
+      }));
+const SuggestedPlacePanel =
+  import.meta.env.VITE_DATA_MODE === "static"
+    ? null
+    : lazy(async () => ({
+        default: (await import("@/components/Pending.tsx")).SuggestedPlacePanel,
+      }));
+
+interface PendingState {
+  list: PendingList;
+  index: (places: readonly Place[]) => PendingIndex;
+}
+
+/**
+ * The suggestions waiting, read on load and each time the filter is turned
+ * on; `null` while unknown and whenever this person may not see them.
+ */
+function usePending(filterOn: boolean): PendingState | null {
+  const [state, setState] = useState<PendingState | null>(null);
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (!loadPendingLib || (loaded.current && !filterOn)) {
+      return;
+    }
+    loaded.current = true;
+    let done = false;
+    const controller = new AbortController();
+    void loadPendingLib().then(async (lib) => {
+      const list = await lib.loadPending(controller.signal);
+      done = true;
+      if (!controller.signal.aborted) {
+        setState(
+          list === null ? null : { list, index: (places) => lib.indexPending(list, places) },
+        );
+      }
+    });
+    return () => {
+      controller.abort();
+      // Cancelled before it answered (React's development double run): the next run loads.
+      if (!done) {
+        loaded.current = false;
+      }
+    };
+  }, [filterOn]);
+  return state;
+}
 
 /** Space the form covers, so the map's middle is the middle of what shows. */
 function formPadding(): { bottom?: number; right?: number } {
@@ -79,26 +143,56 @@ export function MapPage() {
   const filters = useMemo(() => readFilters(searchParams), [searchParams]);
   const selectedPath = searchParams.get(PLACE);
   const data = state.status === "ready" ? state.data : null;
+  const pendingState = usePending(filters.pending === true);
+  const pending = useMemo(
+    () => (data && pendingState ? pendingState.index(data.places) : null),
+    [data, pendingState],
+  );
+  // The filter counts only for those who see suggestions.
+  const pendingOn = pending !== null && filters.pending === true;
 
   const shown = useMemo(
     () =>
       data
         ? data.places.filter(
-            (place) => place.coordinates !== null && isShown(place.resource, filters),
+            (place) =>
+              place.coordinates !== null &&
+              isShown(place.resource, filters) &&
+              (!pendingOn || pending.byPath.has(place.path)),
           )
         : [],
-    [data, filters],
+    [data, filters, pending, pendingOn],
+  );
+  const suggestedShown = useMemo(
+    () =>
+      pendingOn ? pending.newPlaces.filter((place) => filters.types.has(place.resourceType)) : [],
+    [pending, pendingOn, filters],
   );
   const features = useMemo<MapFeatures>(
     () => ({
       type: "FeatureCollection",
-      features: shown.map((place) => ({
-        type: "Feature",
-        geometry: { type: "Point", coordinates: place.coordinates as [number, number] },
-        properties: { path: place.path, resourceType: place.resource.resourceType },
-      })),
+      features: [
+        ...shown.map((place) => ({
+          type: "Feature" as const,
+          geometry: { type: "Point" as const, coordinates: place.coordinates as [number, number] },
+          properties: {
+            path: place.path,
+            resourceType: place.resource.resourceType,
+            pending: pending?.byPath.has(place.path) ?? false,
+          },
+        })),
+        ...suggestedShown.map((place) => ({
+          type: "Feature" as const,
+          geometry: { type: "Point" as const, coordinates: place.coordinates },
+          properties: {
+            path: place.path,
+            resourceType: place.resourceType,
+            kind: "suggested" as const,
+          },
+        })),
+      ],
     }),
-    [shown],
+    [shown, suggestedShown, pending],
   );
   const located = useMemo(
     () => data?.places.filter((place) => place.coordinates !== null) ?? [],
@@ -114,6 +208,11 @@ export function MapPage() {
   );
   const closedCount = useMemo(() => countClosed(located.map((place) => place.resource)), [located]);
   const selected = data?.places.find((place) => place.path === selectedPath) ?? null;
+  const selectedSuggested =
+    selected === null
+      ? (pending?.newPlaces.find((place) => place.path === selectedPath) ?? null)
+      : null;
+  const selectedPending = selected ? (pending?.byPath.get(selected.path) ?? []) : [];
   const suggestMode = searchParams.get(SUGGEST);
   const suggesting = suggestMode === "new" || (suggestMode === "edit" && selected !== null);
   const takenIds = useMemo(
@@ -152,6 +251,8 @@ export function MapPage() {
     });
   const toggleClosed = (showClosed: boolean) =>
     update((params) => writeFilters(params, { ...filters, showClosed }));
+  const togglePending = (on: boolean) =>
+    update((params) => writeFilters(params, { ...filters, pending: on }));
   const select = useCallback(
     (path: string) =>
       update((params) => {
@@ -207,6 +308,11 @@ export function MapPage() {
         pin={suggesting ? pin : null}
         onCenter={onCenter}
         padding={suggesting && SuggestPanel ? formPadding() : undefined}
+        note={
+          pending
+            ? `Places with a ring have suggestions waiting.${pendingOn ? " Pins with a plus are suggested new places." : ""}`
+            : undefined
+        }
       />
 
       <div className="absolute top-3 left-3 z-10">
@@ -215,10 +321,22 @@ export function MapPage() {
             filters={filters}
             counts={counts}
             closedCount={closedCount}
-            shownCount={shown.length}
+            shownCount={shown.length + suggestedShown.length}
             onToggleType={toggleType}
             onToggleClosed={toggleClosed}
-          />
+          >
+            {pending && PendingFilter && (
+              <Suspense fallback={null}>
+                <PendingFilter
+                  on={pendingOn}
+                  count={pending.count}
+                  capped={pending.capped}
+                  shown={shown.length + suggestedShown.length}
+                  onToggle={togglePending}
+                />
+              </Suspense>
+            )}
+          </Legend>
         )}
       </div>
 
@@ -251,7 +369,7 @@ export function MapPage() {
         </div>
       )}
 
-      {data && selectedPath !== null && !selected && (
+      {data && selectedPath !== null && !selected && !selectedSuggested && (
         <div
           role="alert"
           className="absolute inset-x-3 bottom-10 z-10 mx-auto max-w-md rounded-lg bg-background p-3 shadow-lg"
@@ -270,7 +388,23 @@ export function MapPage() {
           providers={data.providers}
           onClose={closeDetails}
           onSuggestEdit={SuggestPanel ? suggestEdit : undefined}
-        />
+        >
+          {PendingSection && selectedPending.length > 0 && (
+            <Suspense fallback={null}>
+              <PendingSection path={selected.path} submissions={selectedPending} />
+            </Suspense>
+          )}
+        </DetailsPanel>
+      )}
+
+      {data && selectedSuggested && !suggesting && SuggestedPlacePanel && (
+        <Suspense fallback={null}>
+          <SuggestedPlacePanel
+            key={selectedSuggested.path}
+            place={selectedSuggested}
+            onClose={closeDetails}
+          />
+        </Suspense>
       )}
 
       {data && suggesting && SuggestPanel && (

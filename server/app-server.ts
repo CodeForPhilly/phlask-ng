@@ -27,6 +27,7 @@ import { API_PREFIX } from "../src/lib/config.ts";
 import { beforeWrite, makeAuthorize } from "./authorize.ts";
 import { branchTip } from "./data-repo.ts";
 import { type DataSync } from "./data-sync.ts";
+import { PENDING_PATH, PendingChanges, answerPending } from "./pending.ts";
 import { DEFAULT_COMMIT_AUTHOR } from "./settings.ts";
 import { type SignIn } from "./sign-in.ts";
 
@@ -92,6 +93,8 @@ export function withSuggestionAuthor(
 
 export interface AppServer {
   url: string;
+  /** The map's suggestions waiting, for tests of its cache. */
+  pending: PendingChanges;
   stop: () => Promise<void>;
 }
 
@@ -202,9 +205,12 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
     localBackend({ gitDir: options.gitDir, branch: options.branch, submodule: null }),
     options.commitAuthor ?? DEFAULT_COMMIT_AUTHOR,
   );
+  const apiBackend = options.sync === undefined ? backend : options.sync.wrap(backend);
+  // The map's one request for suggestions waiting (specs/behaviors/pending.md).
+  const pending = new PendingChanges(apiBackend);
   const api = await createNodeHandler({
     prefix: API_PREFIX,
-    backend: options.sync === undefined ? backend : options.sync.wrap(backend),
+    backend: apiBackend,
     authorize: makeAuthorize(options.signIn),
     beforeWrite,
   });
@@ -222,6 +228,18 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
       return;
     }
     if (options.signIn !== undefined && (await options.signIn.handle(request, response))) {
+      return;
+    }
+    if ((request.url ?? "/").split("?")[0] === PENDING_PATH) {
+      try {
+        await answerPending(request, response, pending, options.signIn);
+      } catch {
+        if (!response.headersSent) {
+          send(response, 500, "The suggestions waiting could not be read.");
+        } else {
+          response.end();
+        }
+      }
       return;
     }
     api(request, response, () => {
@@ -253,6 +271,7 @@ export async function startAppServer(options: AppServerOptions): Promise<AppServ
   const address = server.address() as AddressInfo;
   const shownHost = address.family === "IPv6" ? `[${address.address}]` : address.address;
   return {
+    pending,
     url: `http://${shownHost}:${address.port}`,
     stop: async () => {
       await new Promise<void>((resolve) => {
