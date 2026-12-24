@@ -15,7 +15,7 @@ Whoever may read the waiting list ([suggestions.md § Who may do what](suggestio
 
 ### Who sees it
 
-Exactly who may read the waiting list (`GET /api/v0/submissions`): it is the waiting list's own route, so the rule cannot drift. `include=changes` changes what each submission carries, not who may ask.
+Exactly who may read the waiting list (`GET /api/v0/submissions`): it is the waiting list's own route, so the rule cannot drift. The same rule decides a read of a suggestion's records by ref ([What a read by ref shows](#what-a-read-by-ref-shows)). `include=changes` changes what each submission carries, not who may ask.
 
 | The server | Who gets the suggestions | Everyone else |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ The choice for sign-in off is consistency: the list, its `include=changes` form 
 - An `include` name other than `changes`, or an empty one, is `400 request_invalid`; paging out of range is `400`, as on the plain list.
 - The list never runs the accept check. The data API keeps each submission's changes by its base and head commits; an error is never kept.
 
-**Headers.** On the app server, every answer of `/api/v0/submissions` and `/api/v0/submissions/{id}` and the routes under it, `200` or a refusal, with `include` or without, sign-in on or off, carries `Cache-Control: private, no-store` (no shared cache keeps it, and no browser cache serves it again), `Vary: Cookie` (the answer depends on the session; any `Vary` the data API set is kept, with `Cookie` added) and `X-Content-Type-Options: nosniff`. The data API sets `Cache-Control: no-store` on its own; the app server replaces it there. Every other route's headers are the data API's own.
+**Headers.** On the app server, every answer of `/api/v0/submissions` and `/api/v0/submissions/{id}` and the routes under it (and of a read by ref that is the waiting list's, [What a read by ref shows](#what-a-read-by-ref-shows)), `200` or a refusal, with `include` or without, sign-in on or off, carries `Cache-Control: private, no-store` (no shared cache keeps it, and no browser cache serves it again), `Vary: Cookie` (the answer depends on the session; any `Vary` the data API set is kept, with `Cookie` added) and `X-Content-Type-Options: nosniff`. The data API sets `Cache-Control: no-store` on its own; the app server replaces it there. Every other route's headers are the data API's own.
 
 ### The client
 
@@ -82,11 +82,19 @@ A change that adds a record on the `resources` sheet at a path no place has is a
 - **At most 4 at a time**, the rest waiting their turn.
 - **Kept for the page's life**, in memory, by the submission's head `commit` and the path: the record a commit names never changes. Turning the filter off and on again reads the list again and no record already read; a suggestion with commits added since is read again. An answer that fails (an error status, a network failure) is not kept, and is asked again the next time the filter is turned on.
 - The point is the record's `longitude` and `latitude`, both numbers; a record without them is not drawn and is not asked for again.
-- **Who may make them:** the map makes them only once it has the list, so only for those who may read the waiting list. The data API decides each read by its own rule for reads: see [What a read by ref shows](#what-a-read-by-ref-shows).
+- **Who may make them:** the map makes them only once it has the list, so only for those who may read the waiting list, and a read at a submission's branch is decided by the waiting list's rule: see [What a read by ref shows](#what-a-read-by-ref-shows).
 
 ### What a read by ref shows
 
-A read of the map's data with `?ref=` naming a submission's branch is a `read` to the data API, and the waiting list's rule ([sign-in.md § Who may see the waiting list](sign-in.md#who-may-see-the-waiting-list)) covers only the `/api/v0/submissions` routes. So with sign-in on, a signed-out visitor who knows a submission's id and the path of a record it changes can read that record as suggested, though the list is refused to them. This is the rule as it stands, recorded here so nothing relies on the contrary; whether such reads should follow the waiting list's rule is an open question for the operators ([plans/gitsheets-api-2-21.md](../../plans/gitsheets-api-2-21.md)). The map's own calls do not depend on the answer: they are made only by those who may read the list.
+A suggestion's proposed records are the waiting list's content, however they are reached. The data API's reads take `?ref=` (the records list, one record, an attachment, the sheets list), and `GET /api/v0/refs/{ref}` says which commit a ref names. A ref can name a submission's branch (`refs/heads/gitsheets/submissions/main/<id>`, or `heads/gitsheets/…`, or `gitsheets/submissions/…`: the data API resolves all three), or its head commit by id (full, abbreviated to 7 characters, in either case), or any other ref the server keeps that points there. So the rule is by what the ref reaches, not how it is spelled:
+
+- **Public:** no `ref`; a ref naming the bound branch (`main`, `heads/main`, `refs/heads/main`); a ref that resolves to a commit the bound branch's tip contains (its tip, any earlier commit of it, an accepted suggestion's commits once merged); a ref that resolves to nothing (the data API answers `400` or `404`, and shows nothing). Exactly as before, for anyone.
+- **The waiting list's:** anything else, and any ref naming a submission's branch whatever it resolves to. With sign-in off, anyone, as the waiting list. With sign-in on, decided by the waiting list's rule ([Who sees it](#who-sees-it)): the server's own computer or a signed-in person with the review role; otherwise `401` signed out, `403` without the role or when the role cannot be checked, with the list's messages.
+- When it cannot be told (git fails), the read is the waiting list's: it fails closed.
+- The data API hands `authorize` the `ref` as the request wrote it; the app server resolves it with the same backend the data API resolves it with, and asks git whether the bound branch's tip contains the commit. A commit found there is kept in memory, since the branch only moves forward.
+- **Headers:** an answer to a read at a ref that is the waiting list's carries the private headers of [The request](#the-request) (`Cache-Control: private, no-store`, `Vary: Cookie`, `nosniff`), sign-in on or off. A public read's headers are the data API's own.
+
+The map's own reads by ref ([Suggested new places](#suggested-new-places)) are made only by those who may read the list, so they are answered.
 
 ### Freshness
 

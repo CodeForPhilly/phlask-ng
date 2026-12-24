@@ -66,8 +66,8 @@ Two hooks in [`server/authorize.ts`](../../server/authorize.ts) decide for every
 
 | Action | Who |
 | --- | --- |
-| `read` of the map's data | Anyone, as `{ kind: "anonymous" }` |
-| `read` of the list and details of open submissions (the waiting list) | Anyone, as `{ kind: "anonymous" }`, with sign-in off (the default, and always on the dev server and `vite preview`). With sign-in on (the app server, `PHLASK_AUTH_PROVIDERS`), a request from this computer, or a signed-in person whose role on the data repository meets `PHLASK_AUTH_REVIEW_ROLE` ([sign-in.md § Who may see the waiting list](sign-in.md#who-may-see-the-waiting-list)) |
+| `read` of the map's data (no `ref`, or at the bound branch or a commit it contains) | Anyone, as `{ kind: "anonymous" }` |
+| `read` of the list and details of open submissions, and of the data by a `ref` the bound branch has not reached, such as a submission's branch or head commit (the waiting list) | Anyone, as `{ kind: "anonymous" }`, with sign-in off (the default, and always on the dev server and `vite preview`). With sign-in on (the app server, `PHLASK_AUTH_PROVIDERS`), a request from this computer, or a signed-in person whose role on the data repository meets `PHLASK_AUTH_REVIEW_ROLE` ([sign-in.md § Who may see the waiting list](sign-in.md#who-may-see-the-waiting-list)) |
 | `submit` | Anyone, as `{ kind: "anonymous" }`, when the spam checks below pass |
 | `accept`, `reject`, `write` (direct writes) | Only a request from this computer: its connection comes from a loopback address (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`), its `Host` is a loopback name (`localhost`, `127.0.0.1`, `[::1]`, any port), and its `Origin`, when it has one, is the same host and port. The actor is `{ kind: "person", slug: "local-maintainer" }` |
 

@@ -113,7 +113,7 @@ The person's role on the data repository (`owner/repo` from `PHLASK_DATA_UPSTREA
 
 ### Who may see the waiting list
 
-The waiting list is `GET /api/v0/submissions` and `GET /api/v0/submissions/{id}` (the `/review` screens' data). With sign-in on, `authorize` asks the sign-in for the request's access, and decides on the role alone, never on whether a GitHub token is present:
+The waiting list is `GET /api/v0/submissions` (with `include=changes` too, the map's request) and `GET /api/v0/submissions/{id}` (the `/review` screens' data), and every read by `ref` at what the bound branch has not reached: a submission's branch by any name, its head commit by id, the records list, one record, an attachment, the sheets list and `GET /api/v0/refs/{ref}` at it ([pending.md § What a read by ref shows](pending.md#what-a-read-by-ref-shows)). With sign-in on, `authorize` asks the sign-in for the request's access, and decides on the role alone, never on whether a GitHub token is present:
 
 | The request | Answer |
 | --- | --- |
@@ -122,6 +122,7 @@ The waiting list is `GET /api/v0/submissions` and `GET /api/v0/submissions/{id}`
 | A session whose role is below `PHLASK_AUTH_REVIEW_ROLE` | `403`, "You need access to the data repository to review suggestions." |
 | A session whose role could not be read again | `403`, the message above |
 | A session whose role meets it | Allowed, as the person `<provider>-<subject>` (such as `github-1234`) |
+| A read with no `ref`, or at the bound branch or a commit it contains | Allowed, as `anonymous`, for anyone: the map's data, unchanged |
 
 Everything else is unchanged: the map's data is open, suggesting is open with the spam checks, and accept, reject and direct writes need the server's loopback ([suggestions.md § Who may do what](suggestions.md#who-may-do-what)). A signed-in person's suggestion is made as `anonymous`, exactly as anyone else's: nothing of the person (login, name, avatar, `github-<id>`) is in its commit, its branch or what the API answers about it.
 
